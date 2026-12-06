@@ -5,9 +5,6 @@ struct SettingsView: View {
     @ObservedObject var model: TrackerModel
     var onConnect: () -> Void
     @State private var importing = false
-    @State private var addingBoard = false
-    @State private var boardName = ""
-    @State private var boardAddress = ""
 
     var body: some View {
         Form {
@@ -42,15 +39,12 @@ struct SettingsView: View {
                     LabeledContent("Roles",value:model.phone.profile.targetRoles.joined(separator:", "))
                 }
             }
-            Section("Employer job boards") {
-                ForEach(model.phone.boards) { board in
-                    LabeledContent(board.company,value:board.portal.rawValue)
+            Section("Where to search") {
+                NavigationLink {
+                    SourceDirectoryView(model:model)
+                } label: {
+                    LabeledContent("Job Sources",value:"\(model.phone.enabledBoards.count) feeds")
                 }
-                .onDelete { offsets in
-                    let selected = offsets.map { model.phone.boards[$0] }
-                    for board in selected { model.removeBoard(board) }
-                }
-                Button("Add Job Board",systemImage:"plus") { addingBoard = true }.disabled(model.busy)
             }
             Section("Optional desktop connection") {
                 NavigationLink("Mac Workspace") { MacConnectionView(model:model,onConnect:onConnect) }
@@ -67,49 +61,31 @@ struct SettingsView: View {
             case .failure(let error): model.error = error.localizedDescription
             }
         }
-        .sheet(isPresented:$addingBoard) {
-            NavigationStack {
-                Form {
-                    TextField("Company name",text:$boardName)
-                    TextField("Public board URL",text:$boardAddress)
-                        .keyboardType(.URL).textContentType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    Text("Use the company’s public Greenhouse or Lever board address.").foregroundStyle(.secondary)
-                }
-                .navigationTitle("Add Job Board").navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement:.cancellationAction) { Button("Cancel") { addingBoard = false } }
-                    ToolbarItem(placement:.confirmationAction) {
-                        Button("Add") {
-                            if model.addBoard(company:boardName,address:boardAddress) {
-                                boardAddress = ""; boardName = ""; addingBoard = false
-                            }
-                        }.disabled(boardAddress.trimmed.isEmpty)
-                    }
-                }
-            }
-        }
+
     }
 }
 
 private struct PhoneProfileView: View {
     @ObservedObject var model: TrackerModel
     @State private var profile: PhoneProfile
+    @State private var search: SearchOptions
     @Environment(\.dismiss) private var dismiss
 
     init(model: TrackerModel) {
         self.model = model
         _profile = State(initialValue:model.phone.profile)
+        _search = State(initialValue:model.phone.profile.searchOptions ?? SearchOptions())
     }
 
     var body: some View {
         Form {
             Section("Job search") {
                 TextField("Target roles, separated by commas",text:$profile.roles,axis:.vertical).accessibilityIdentifier("phoneRoles")
-                TextField("Locations, separated by commas",text:$profile.locations,axis:.vertical)
-                Text("Leave locations blank to include all locations.").font(.footnote).foregroundStyle(.secondary)
+                TextField("Additional location keywords (optional)",text:$profile.locations,axis:.vertical)
                 Stepper("Draft limit: \(profile.batchLimit)",value:$profile.batchLimit,in:1...min(100,profile.totalLimit))
                 Stepper("Total application limit: \(profile.totalLimit)",value:$profile.totalLimit,in:max(profile.batchLimit,model.phone.submitted.count)...1000,step:1)
             }
+            SearchOptionsSection(options:$search)
             Section("Contact fields for draft forms") {
                 TextField("First name",text:$profile.givenName).textContentType(.givenName)
                 TextField("Last name",text:$profile.familyName).textContentType(.familyName)
@@ -120,10 +96,19 @@ private struct PhoneProfileView: View {
                 TextField("LinkedIn URL",text:$profile.linkedin).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                 TextField("Portfolio URL",text:$profile.portfolio).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
             }
+            Section("Saved application answers") {
+                TextField("Question: Answer",text:Binding(get:{ profile.applicationFacts ?? "" },set:{ profile.applicationFacts = String($0.prefix(8000)) }),axis:.vertical)
+                    .lineLimit(3...8)
+                Text("Enter one exact application question and answer per line. The app fills matching fields from these answers on your iPhone.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
         }
         .navigationTitle("iPhone Profile")
         .toolbar {
-            ToolbarItem(placement:.confirmationAction) { Button("Save") { if model.saveProfile(profile) { dismiss() } } }
+            ToolbarItem(placement:.confirmationAction) { Button("Save") {
+                profile.searchOptions = search
+                if model.saveProfile(profile) { dismiss() }
+            } }
         }
     }
 }

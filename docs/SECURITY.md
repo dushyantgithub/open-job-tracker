@@ -50,7 +50,11 @@ and prep plans in a protected app directory excluded from device backups.
 Public job-board reads send no applicant information. The app can fill
 identified contact fields and attach the saved resume only when the owner
 asks it to on a supported employer form. The employer owns the submission
-action. An optional ChatGPT prompt is reviewed by the owner before sharing.
+action. Optional ChatGPT draft assistance sends selected resume excerpts and
+the applicable questions through the owner's iPhone app or their own shortcut.
+The shortcut receives the prompt through the local clipboard, and a callback
+must match the current request. Answers without matching resume evidence are
+left blank. AI-use, verification and attestations remain manual.
 
 For the optional Mac workspace, keep the desktop tracker and phone bridge bound to loopback. Use trusted HTTPS
 over an owner-private network to reach the bridge. Configure the network to allow

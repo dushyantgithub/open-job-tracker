@@ -7,7 +7,7 @@ enum PhoneInterview {
         }.map { $0.trimmed }.filter { (22...350).contains($0.count) }
     }
 
-    private static func safeEvidence(_ resume: String) -> [String] {
+    static func safeEvidence(_ resume: String) -> [String] {
         sentences(resume).filter {
             !$0.contains("@") && !$0.localizedCaseInsensitiveContains("https://") &&
             $0.range(of:"(?:\\+?\\d[\\s().-]*){8,}",options:.regularExpression) == nil

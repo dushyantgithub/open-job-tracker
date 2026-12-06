@@ -4,6 +4,7 @@ import PDFKit
 struct PhoneProfile: Codable {
     var roles = ""
     var locations = ""
+    var searchOptions: SearchOptions?
     var givenName = ""
     var familyName = ""
     var email = ""
@@ -11,6 +12,7 @@ struct PhoneProfile: Codable {
     var city = ""
     var linkedin = ""
     var portfolio = ""
+    var applicationFacts: String?
     var batchLimit = 10
     var totalLimit = 100
 
@@ -71,6 +73,15 @@ struct PhoneResume: Codable {
         return PhoneResume(filename:String(cleaned.prefix(180)),bytes:bytes,text:text,mime:suffix == "pdf" ? "application/pdf" : "text/plain")
     }
 
+    var headerEmail: String? {
+        let header = text.components(separatedBy:.newlines).prefix(8).joined(separator:" ")
+        let pattern = try! NSRegularExpression(pattern:#"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"#)
+        let matches = Set(pattern.matches(in:header,range:NSRange(header.startIndex...,in:header)).compactMap {
+            Range($0.range,in:header).map { String(header[$0]) }
+        })
+        return matches.count == 1 ? matches.first : nil
+    }
+
     var suggestedRoles: [String] {
         let matches: [(String,[String])] = [
             ("Backend Engineer",["backend","django","fastapi","postgresql","spring boot","node.js"]),
@@ -92,9 +103,13 @@ struct PhoneWorkspace: Codable {
     var profile = PhoneProfile()
     var resume: PhoneResume?
     var boards = EmployerBoard.defaults
+    var disabledSources: Set<String>?
+    var sourceCatalogVersion: Int? = 2
     var jobs: [Job] = []
     var interviews: [String: InterviewPlan] = [:]
     var lastMessage = ""
+
+    var enabledBoards: [EmployerBoard] { boards.filter { !(disabledSources ?? []).contains($0.id) } }
 
     var queued: [Job] { jobs.filter { ["preparing","ready_for_review"].contains($0.status) } }
     var submitted: [Job] { jobs.filter { parseDate($0.appliedAt ?? "") != nil && !($0.confirmation ?? "").trimmed.isEmpty } }
@@ -108,7 +123,17 @@ struct PhoneWorkspace: Codable {
         }
         return TrackerState(version:1,found:jobs.filter { $0.status == "discovered" },pending:pending,submitted:submitted,
             remaining:balance,active:nil,run:.init(status:"idle",message:lastMessage),
-            profile:.init(resumeName:resume?.filename,roles:profile.targetRoles,locations:profile.targetLocations,sources:boards.map(\.company)))
+            profile:.init(resumeName:resume?.filename,roles:profile.targetRoles,locations:profile.targetLocations,sources:enabledBoards.map(\.company)),
+            discarded:jobs.filter { $0.status == "skipped" && $0.queuedAt != nil })
+    }
+
+    mutating func updateCatalog() {
+        guard sourceCatalogVersion == nil else { return }
+        let old = Set(boards.map(\.id))
+        boards.append(contentsOf:EmployerBoard.defaults.filter {
+            [.ashby,.smartRecruiters].contains($0.portal) && !old.contains($0.id)
+        })
+        sourceCatalogVersion = 2
     }
 
     mutating func queue(_ ids: [String]) throws {
@@ -151,6 +176,7 @@ struct PhoneWorkspace: Codable {
             throw TrackerError.message("This draft is no longer pending.")
         }
         jobs[index].status = "skipped"
+        jobs[index].reason = "Draft discarded."
     }
 
     mutating func merge(_ results: [Job], searched: Set<String>) {
@@ -182,7 +208,9 @@ struct PhoneStorage {
     static func load() throws -> PhoneWorkspace {
         let file = try location()
         guard FileManager.default.fileExists(atPath:file.path) else { return PhoneWorkspace() }
-        return try JSONDecoder().decode(PhoneWorkspace.self,from:Data(contentsOf:file))
+        var workspace = try JSONDecoder().decode(PhoneWorkspace.self,from:Data(contentsOf:file))
+        workspace.updateCatalog()
+        return workspace
     }
 
     static func save(_ workspace: PhoneWorkspace) throws {
@@ -194,6 +222,12 @@ func canonicalPosting(_ url: URL) -> String {
     guard var parts = URLComponents(url:url,resolvingAgainstBaseURL:false) else { return url.absoluteString }
     parts.host = parts.host?.lowercased()
     if parts.host == "boards.greenhouse.io" { parts.host = "job-boards.greenhouse.io" }
+    if parts.host == "jobs.smartrecruiters.com" {
+        let path = parts.path.split(separator:"/")
+        if path.count == 2, let key = path[1].split(separator:"-").first, key.allSatisfy(\.isNumber) {
+            parts.path = "/\(path[0])/\(key)"
+        }
+    }
     parts.fragment = nil
     let parameters = (parts.queryItems ?? []).filter { item in
         let name = item.name.lowercased()

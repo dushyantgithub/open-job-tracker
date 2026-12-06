@@ -81,8 +81,12 @@ struct Job: Codable, Identifiable {
     var jobDescription: String?
     var location: String?
     var country: String?
+    var countryCodes: [String]?
+    var indiaCities: [String]?
     var region: String?
     var workMode: String?
+    var visaSupport: String?
+    var visaEvidence: String?
     var discoverySource: String?
     var advertisedSalary: String?
     var fitSummary: String?
@@ -131,6 +135,7 @@ struct TrackerState: Decodable {
     let active: Active?
     let run: Run
     let profile: Profile
+    var discarded: [Job]?
 
     struct Run: Decodable { let status: String; let message: String }
     struct Active: Decodable { let id: String; let status: String; let purpose: String; let jobIds: [String] }

@@ -179,6 +179,17 @@ test('mobile bridge and shared D1 enforce discovery, selected drafts and receipt
     state = await mobile('/api/mobile');
     assert.equal(state.pending[0].status,'blocked','pausing queued drafts leaves them retriable');
     assert.equal((await mobile('/api/mobile',{action:'mobile_prepare',jobIds:['b']})).status,200);
+    const retry = await tick();
+    const retryId = retry.request.id;
+    assert.equal((await update(retryId,{
+      ...draft,id:'b',review:{...review,requestId:retryId,handoffUrl:'https://example.invalid/draft/b'},
+    })).status,200);
+    assert.equal((await finish(retryId,'awaiting_review')).status,200);
+    assert.equal((await mobile('/api/review',{action:'discard',id:'b'})).status,200);
+    state = await mobile('/api/mobile');
+    assert.deepEqual(state.discarded.map(job=>job.id),['b']);
+    assert.equal(state.submitted.length,1);
+    assert.equal(state.pending.length,0);
   } finally {
     await close(bridge);
     await close(employer);

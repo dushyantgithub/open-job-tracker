@@ -149,14 +149,47 @@ final class TrackerModel: ObservableObject {
         } catch { self.error = error.localizedDescription }
     }
 
+    func setBoardEnabled(_ board: EmployerBoard, enabled: Bool) {
+        do {
+            try updatePhone {
+                var disabled = $0.disabledSources ?? []
+                if enabled { disabled.remove(board.id) } else { disabled.insert(board.id) }
+                $0.disabledSources = disabled
+                if !enabled { $0.jobs.removeAll { $0.sourceID == board.id && $0.status == "discovered" } }
+            }
+        } catch { self.error = error.localizedDescription }
+    }
+
+    func savePosting(_ input: SavedPosting) throws {
+        let posting = try input.job()
+        try updatePhone { workspace in
+            guard let url = posting.jobUrl, !workspace.jobs.contains(where: {
+                $0.jobUrl.map(canonicalPosting) == canonicalPosting(url)
+            }) else { throw TrackerError.message("This posting is already in your tracker.") }
+            workspace.merge([posting],searched:[])
+        }
+    }
+
+    func loadPostingDetails(_ job: Job) async {
+        guard !connected else { return }
+        let enriched = await BoardSearch.enrichSmartRecruiters(job)
+        guard enriched.jobDescription != job.jobDescription else { return }
+        try? updatePhone { workspace in
+            guard let index = workspace.jobs.firstIndex(where:{ $0.id == job.id }) else { return }
+            workspace.jobs[index].jobDescription = enriched.jobDescription
+            workspace.jobs[index].visaSupport = enriched.visaSupport
+            workspace.jobs[index].visaEvidence = enriched.visaEvidence
+        }
+    }
+
     private func discover() async throws {
         guard let resume = phone.resume, !phone.profile.targetRoles.isEmpty else {
             throw TrackerError.message("Add a resume and target roles in Settings first.")
         }
-        guard !phone.boards.isEmpty else { throw TrackerError.message("Add at least one employer board in Settings.") }
-        let searched = await BoardSearch.search(profile:phone.profile,resume:resume,boards:phone.boards)
+        guard !phone.enabledBoards.isEmpty else { throw TrackerError.message("Add at least one employer board in Settings.") }
+        let searched = await BoardSearch.search(profile:phone.profile,resume:resume,boards:phone.enabledBoards)
         try updatePhone {
-            let keep = Set($0.boards.map(\.id))
+            let keep = Set($0.enabledBoards.map(\.id))
             $0.merge(searched.jobs.filter { keep.contains($0.sourceID ?? "") },searched:searched.searched.intersection(keep))
             let count = $0.jobs.filter { $0.status == "discovered" }.count
             let unavailable = searched.unavailable.isEmpty ? "" : " Couldn’t check: \(searched.unavailable.joined(separator:", "))."
@@ -291,8 +324,13 @@ struct JobRow: View {
         VStack(alignment: .leading, spacing: 5) {
             Text(job.title).font(.headline)
             Text(job.company).font(.subheadline)
-            Text(job.place + (job.workMode.map { " · " + $0 } ?? ""))
+            let arrangement = WorkArrangement.detect(job)
+            Text(job.place + (arrangement == .unknown ? "" : " · " + arrangement.label))
                 .font(.footnote).foregroundStyle(.secondary)
+            if VisaSupport.detect(job).status == .confirmed {
+                Label("Sponsorship offered",systemImage:"checkmark.shield")
+                    .font(.caption).foregroundStyle(Color.trackerAccent)
+            }
             if let status {
                 Text(status).font(.caption.weight(.semibold))
                     .foregroundStyle(Color.trackerAccent).padding(.horizontal, 9).padding(.vertical, 4)

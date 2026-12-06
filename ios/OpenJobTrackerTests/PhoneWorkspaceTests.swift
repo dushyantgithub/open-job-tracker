@@ -77,6 +77,82 @@ final class PhoneWorkspaceTests: XCTestCase {
         XCTAssertThrowsError(try PhoneInterview.parse(json.replacingOccurrences(of:"Django",with:"invented tool"),description:description,resume:resumeText))
     }
 
+    func testCountryCitiesRemoteAndVisaUsePostingEvidence() {
+        let role = Job(id:"mumbai",title:"Backend Engineer",company:"Fixture",
+                       jobDescription:"We offer visa sponsorship for this role.",location:"Mumbai, India",workMode:"Remote")
+        let matching = SearchOptions(countries:["IN"],indiaCities:["Mumbai"],arrangement:.remote,sponsorship:.confirmed)
+        XCTAssertTrue(matching.includes(role))
+        XCTAssertFalse(SearchOptions(countries:["IN"],indiaCities:["Pune"]).includes(role))
+        XCTAssertFalse(SearchOptions(countries:["US"]).includes(role))
+        XCTAssertEqual(SearchGeography.indianCities(for:Job(id:"bangalore",title:"Engineer",company:"Fixture",location:"Bangalore")),["Bengaluru"])
+
+        var uncertain = role
+        uncertain.jobDescription = "Visa sponsorship may be available depending on the candidate."
+        XCTAssertFalse(matching.includes(uncertain))
+        uncertain.jobDescription = "No visa sponsorship is offered."
+        XCTAssertEqual(VisaSupport.detect(uncertain).status,.unavailable)
+        uncertain.workMode = "Hybrid"
+        XCTAssertFalse(SearchOptions(arrangement:.remote).includes(uncertain))
+
+        let sensing = Job(id:"sensor",title:"Remote Sensing Engineer",company:"Fixture",location:"London")
+        XCTAssertEqual(WorkArrangement.detect(sensing),.unknown)
+        XCTAssertTrue(SearchOptions(countries:["GB"]).includes(sensing))
+    }
+
+    func testDirectoryAndFeedUpgradePreservePreviouslySavedJobs() throws {
+        var workspace = PhoneWorkspace()
+        workspace.boards = [EmployerBoard(company:"Custom",portal:.lever,slug:"custom",europe:false)]
+        workspace.sourceCatalogVersion = nil
+        workspace.updateCatalog()
+        XCTAssertTrue(workspace.boards.contains { $0.company == "Custom" })
+        XCTAssertTrue(workspace.boards.contains { $0.portal == .ashby })
+        XCTAssertTrue(workspace.boards.contains { $0.portal == .smartRecruiters })
+        XCTAssertEqual(JobSourceLink.employers.count,8)
+        XCTAssertTrue(JobSourceLink.platforms.contains { $0.name == "Instahyre" })
+        let posting = try SavedPosting(title:"Engineer",company:"Fixture",address:"https://example.invalid/jobs/a?utm_source=fixture",
+                                       source:"Instahyre",location:"Bengaluru",country:"IN",arrangement:.remote).job()
+        XCTAssertEqual(posting.discoverySource,"Instahyre")
+        XCTAssertEqual(posting.jobUrl?.absoluteString,"https://example.invalid/jobs/a")
+        XCTAssertTrue(SearchOptions(countries:["IN"],indiaCities:["Bengaluru"],arrangement:.remote).includes(posting))
+    }
+
+    func testDiscardedDraftsRemainVisibleWithoutReturningToFoundJobs() throws {
+        var phone = PhoneWorkspace()
+        phone.resume = try PhoneResume.parse(filename:"resume.txt",bytes:Data(resumeText.utf8))
+        phone.profile.roles = "Engineer"
+        phone.jobs = [Job(id:"draft",title:"Engineer",company:"Fixture")]
+        try phone.queue(["draft"])
+        try phone.discard("draft")
+        XCTAssertTrue(phone.state().pending.isEmpty)
+        XCTAssertTrue(phone.state().found.isEmpty)
+        XCTAssertEqual(phone.state().discarded?.map(\.id),["draft"])
+    }
+
+    func testDraftAnswerGuardsAndPrivateShortcutCallback() throws {
+        let question = DraftQuestion(id:"a",label:"What is your experience with AI?",kind:"textarea")
+        let protected = DraftQuestion(id:"b",label:"Did you use ChatGPT to write this answer?",kind:"text")
+        let unsupported = DraftQuestion(id:"c",label:"Choose a skill",kind:"select",choices:["PostgreSQL","Python"])
+        let context = DraftAnswerContext(job:Job(id:"x",title:"Engineer",company:"Fixture"),questions:[question,protected,unsupported],resume:resumeText)
+        XCTAssertFalse(question.manual)
+        XCTAssertTrue(protected.manual)
+        XCTAssertTrue(DraftQuestion(id:"ai",label:"Are you using AI to answer this?",kind:"text").manual)
+        let answer = """
+        {"answers":[
+          {"id":"a","value":"I built resilient APIs in Django and PostgreSQL.","evidence":"Built resilient APIs using Django and PostgreSQL."},
+          {"id":"b","value":"No","evidence":"Built resilient APIs using Django and PostgreSQL."},
+          {"id":"c","value":"C++","evidence":"I used C++ at a fictional company."}
+        ]}
+        """
+        XCTAssertEqual(try context.parse(answer).map { $0.question.id },["a"])
+        XCTAssertEqual(DraftAnswerContext.exactFacts("Choose a skill: Python",questions:context.questions).first?.value,"Python")
+        let shortcut = DraftShortcut(context:context)
+        XCTAssertFalse(shortcut.url.absoluteString.contains("PostgreSQL"))
+        XCTAssertFalse(shortcut.reply(from:URL(string:"openjobtracker://draft-autofill/complete?state=wrong&result=wrong")!).received)
+        var returned = URLComponents(string:"openjobtracker://draft-autofill/complete")!
+        returned.queryItems = [.init(name:"state",value:shortcut.nonce.uuidString),.init(name:"result",value:answer)]
+        XCTAssertEqual(shortcut.reply(from:returned.url!).text,answer)
+    }
+
     @MainActor
     func testActualFormFillsOnlyApprovedValuesAndNeverSubmits() async throws {
         final class Loaded: NSObject, WKNavigationDelegate {
@@ -92,7 +168,8 @@ final class PhoneWorkspaceTests: XCTestCase {
         <form onsubmit="event.preventDefault(); window.submissions += 1;">
           <input name="first_name" required>
           <input name="email" type="email" required>
-          <input name="authorization" required>
+          <label>Did you use ChatGPT?<input name="authorization" required></label>
+          <label>Describe your experience with PostgreSQL.<textarea name="experience" required></textarea></label>
           <input name="resume" type="file" required>
           <button type="submit">Submit test application</button>
         </form><script>window.submissions = 0;</script>
@@ -105,9 +182,18 @@ final class PhoneWorkspaceTests: XCTestCase {
             "documentFile":["data":Data("synthetic".utf8).base64EncodedString(),"name":"fixture.txt","type":"text/plain"],
         ],in:nil,contentWorld:.defaultClient) as? [String:Any]
         XCTAssertEqual(result?["attached"] as? Bool,true)
-        XCTAssertEqual(result?["missing"] as? Int,1)
-        let inspected = try await browser.evaluateJavaScript("[document.forms[0].elements.first_name.value, document.forms[0].elements.authorization.value, String(window.submissions)]") as? [String]
-        XCTAssertEqual(inspected,["Fixture","","0"])
+        XCTAssertEqual(result?["missing"] as? Int,2)
+        let raw = try JSONSerialization.data(withJSONObject:result?["questions"] ?? [])
+        let fields = try JSONDecoder().decode([DraftQuestion].self,from:raw)
+        let experience = try XCTUnwrap(fields.first { !$0.manual })
+        let answer = DraftAnswer(question:experience,value:"Built resilient APIs using Django and PostgreSQL.")
+        let patched = try await browser.callAsyncJavaScript(EmployerForm.formScript,arguments:[
+            "expectedOrigin":origin,"expectedPath":path,"fill":false,"answers":[:],"documentFile":[:],
+            "questionAnswers":[answer.browserArgument],
+        ],in:nil,contentWorld:.defaultClient) as? [String:Any]
+        XCTAssertEqual(patched?["missing"] as? Int,1)
+        let inspected = try await browser.evaluateJavaScript("[document.forms[0].elements.first_name.value, document.forms[0].elements.authorization.value, document.forms[0].elements.experience.value, String(window.submissions)]") as? [String]
+        XCTAssertEqual(inspected,["Fixture","","Built resilient APIs using Django and PostgreSQL.","0"])
         withExtendedLifetime(delegate) {}
     }
 }

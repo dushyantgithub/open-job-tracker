@@ -7,7 +7,7 @@ struct FoundView: View {
     @State private var query = ""
     @State private var place = ""
     @State private var source = ""
-    @State private var workMode = ""
+    @State private var options = SearchOptions()
     @State private var allIDs: [String] = []
     @State private var confirmAll = false
     @State private var showFilters = false
@@ -19,7 +19,7 @@ struct FoundView: View {
         return jobs.filter { job in
             (place.isEmpty || job.place == place) &&
             (source.isEmpty || job.discoverySource == source) &&
-            (workMode.isEmpty || job.workMode == workMode) &&
+            options.includes(job) &&
             (term.isEmpty || [job.title, job.company, job.place, job.fitSummary ?? ""].contains { $0.localizedCaseInsensitiveContains(term) })
         }
     }
@@ -50,6 +50,9 @@ struct FoundView: View {
                         Task { await model.send(.init(action:"discover")) }
                     }
                     .disabled(state.active != nil || state.profile.resumeName == nil || state.profile.roles.isEmpty || model.busy)
+                    if !model.connected {
+                        NavigationLink("Browse Job Sources") { SourceDirectoryView(model:model) }
+                    }
                     Button("Apply All (\(filtered.count))", systemImage: "tray.and.arrow.down") {
                         allIDs = filtered.map(\.id)
                         confirmAll = true
@@ -84,8 +87,8 @@ struct FoundView: View {
                 Form {
                     filterPicker("Location", selection:$place, values:jobs.map(\.place))
                     filterPicker("Source", selection:$source, values:jobs.compactMap(\.discoverySource))
-                    filterPicker("Work arrangement", selection:$workMode, values:jobs.compactMap(\.workMode))
-                    Button("Clear Filters") { place = ""; source = ""; workMode = ""; query = "" }
+                    SearchOptionsSection(options:$options)
+                    Button("Clear Filters") { place = ""; source = ""; options = SearchOptions(); query = "" }
                 }
                 .navigationTitle("Filters")
                 .toolbar { ToolbarItem(placement:.confirmationAction) { Button("Done") { showFilters = false } } }
@@ -136,6 +139,13 @@ struct JobList: View {
         List {
             if let state = model.state {
                 let jobs = kind == .pending ? state.pending : state.submitted
+                if kind == .pending {
+                    NavigationLink {
+                        DiscardedDraftList(model:model)
+                    } label: {
+                        LabeledContent("Discarded Drafts",value:String(state.discarded?.count ?? 0))
+                    }
+                }
                 if kind == .pending, state.active != nil || state.run.status == "blocked" || state.run.status == "paused" {
                     Text(state.run.message).font(.footnote).foregroundStyle(.secondary)
                 }
@@ -170,7 +180,7 @@ struct JobList: View {
 
 private func reviewStatus(_ job: Job, state: TrackerState, phoneOnly: Bool = false) -> String {
     if phoneOnly { return job.status == "ready_for_review" ? "Pending Submit" : "Draft" }
-    if job.status == "blocked" { return "Needs attention" }
+    if job.status == "blocked" { return "Couldn’t prepare draft" }
     if let review = job.review, state.reviewing(job) {
         if review.expired { return "Draft expired" }
         if review.editableURL != nil { return "Pending Submit" }
@@ -180,8 +190,27 @@ private func reviewStatus(_ job: Job, state: TrackerState, phoneOnly: Bool = fal
     return "Preparing"
 }
 
+struct DiscardedDraftList: View {
+    @ObservedObject var model: TrackerModel
+    var body: some View {
+        List {
+            let drafts = model.state?.discarded ?? []
+            if drafts.isEmpty {
+                ContentUnavailableView("No discarded drafts",systemImage:"archivebox")
+            }
+            ForEach(drafts) { job in
+                NavigationLink { JobDetail(model:model,initial:job,mode:.discarded) } label: {
+                    JobRow(job:job,status:"Discarded")
+                }
+            }
+        }
+        .navigationTitle("Discarded Drafts")
+        .refreshable { await model.refresh() }
+    }
+}
+
 struct JobDetail: View {
-    enum Mode { case found, pending, submitted }
+    enum Mode { case found, pending, submitted, discarded }
     @ObservedObject var model: TrackerModel
     let initial: Job
     let mode: Mode
@@ -193,13 +222,13 @@ struct JobDetail: View {
 
     private var liveJob: Job? {
         guard let state = model.state else { return nil }
-        return (state.pending + state.submitted + state.found).first { $0.id == initial.id }
+        return (state.pending + state.submitted + state.found + (state.discarded ?? [])).first { $0.id == initial.id }
     }
 
     var body: some View {
         let job = liveJob ?? initial
         List {
-            Section { JobRow(job:job) }
+            Section { JobRow(job:job,status: mode == .discarded ? "Discarded" : nil) }
             if mode == .found, let state = model.state, state.found.contains(where: { $0.id == job.id }) {
                 Section {
                     Button("Apply", systemImage:"tray.and.arrow.down") {
@@ -222,7 +251,7 @@ struct JobDetail: View {
                             employerForm = model.employerForm(job)
                             showEmployer = true
                         }
-                        Text("Review and edit the employer’s actual fields. Use Fill Profile & Resume on supported forms, then submit yourself.")
+                        Text("Use Autofill Draft on the employer form, review the answers, then submit yourself.")
                             .font(.footnote).foregroundStyle(.secondary)
                         Button("Record Employer Confirmation") { showReceipt = true }.disabled(model.busy)
                         Button("Discard Draft",role:.destructive) { showDiscard = true }.disabled(model.busy)
@@ -253,6 +282,11 @@ struct JobDetail: View {
             if let summary = job.fitSummary { Section("Why it matches") { Text(summary) } }
             if let description = job.jobDescription { Section("Job description") { Text(description).textSelection(.enabled) } }
             Section("Posting") {
+                let arrangement = WorkArrangement.detect(job)
+                let visa = VisaSupport.detect(job)
+                LabeledContent("Work arrangement",value:arrangement.label)
+                LabeledContent("Visa sponsorship",value:visa.status.label)
+                if let evidence = visa.evidence { Text(evidence).font(.footnote).foregroundStyle(.secondary) }
                 if let salary = job.advertisedSalary { LabeledContent("Compensation",value:salary) }
                 if let source = job.discoverySource { LabeledContent("Source",value:source) }
                 if let url = job.jobUrl, url.scheme == "https", url.user == nil, url.password == nil {
@@ -261,6 +295,7 @@ struct JobDetail: View {
             }
         }
         .navigationTitle("Job Details").navigationBarTitleDisplayMode(.inline)
+        .task(id:initial.id) { await model.loadPostingDetails(initial) }
         .sheet(isPresented:$showReceipt) {
             NavigationStack { ReceiptView(model:model, job:job) }
         }

@@ -43,6 +43,7 @@ export async function mobileState() {
   const remaining = Math.max(0, Math.min(preferences?.batchLimit ?? 0, (preferences?.totalLimit ?? 0) - submitted.length));
   return {
     found, pending, submitted, run,
+    discarded: all.filter(job => job.status === "skipped" && job.reason === "Owner discarded the prepared application without submitting."),
     active: current ? publicRequest(current) : null,
     remaining,
     profile: { resumeName: profile?.name ?? null, roles: preferences?.selectedRoles ?? [], locations: preferences?.locations ?? [], sources: preferences?.searchPortals ?? [] },

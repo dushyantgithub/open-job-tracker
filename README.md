@@ -101,20 +101,35 @@ Mac off. A private iPhone workspace is separate from the desktop tracker.
 1. Open the app and choose **Settings → Upload Resume**. Select a text PDF, TXT,
    or Markdown file under 1 MiB from Files. Review **Edit iPhone Profile** to set
    your target roles, preferred locations and optional contact fields.
-2. Use **Settings → Employer job boards** to keep or add public Greenhouse or
-   Lever boards. **Find Jobs** reads those boards and matches titles, locations
-   and relevant experience. Discovery needs internet access.
-3. Use **Apply** or **Apply All** to make phone drafts. Open a draft's employer
-   form, then use **Fill Profile & Resume** on supported forms. Review the actual
-   fields and complete anything missing. **Check Form** checks visible required
-   fields and the resume attachment in the current session. You submit on the
-   employer form yourself and record the employer’s confirmation afterward.
+2. Edit the profile to choose countries, Indian cities, work arrangement and
+   visa sponsorship. The work-from-home filter uses fully remote roles and
+   visa-only searches require explicit support in the posting.
+   **Settings → Job Sources** offers automatic feeds for public Greenhouse,
+   Lever, Ashby and SmartRecruiters boards. It also links to the eight desktop
+   employer sites, Instahyre, Naukri, LinkedIn, Indeed, Wellfound, Cutshort and
+   other platforms. For sites without a public feed, open the site and use
+   **Save Job Link**. The app does not use private feeds or bypass site sign-ins.
+3. Choose **Apply** or **Apply All** to make phone drafts. Open the employer
+   form and use **Autofill Draft**. The app uses your profile, saved answers
+   and resume, then offers to send remaining resume questions to ChatGPT.
+   It inserts returned answers when the reply cites your resume. AI-use
+   questions, certifications and unsupported answers stay with you.
+   Review the employer’s form, submit there, and record the confirmation.
+   **Review → Discarded Drafts** keeps a history of discarded drafts.
 4. For a submitted job, **Prepare for a Job** makes an on-device practice guide.
    **Prepare with ChatGPT** opens a prompt you can review and copy into your
    ChatGPT app or browser. Paste ChatGPT’s JSON reply back into Job Tracker to
    save it. This handoff works with your own ChatGPT sign-in. [Direct mobile
    sign-in](https://developers.openai.com/siwc/native-mobile) uses an approved
    OAuth client and registered Universal Link.
+
+For one-step ChatGPT draft autofill, create a Shortcut called **Job Tracker
+Autofill** on the iPhone. Add the ChatGPT app’s **Ask ChatGPT** action, use
+**Shortcut Input** as the prompt, and add **Stop and Output** with the reply.
+Enable **Use the shortcut on future drafts** after setup. The app calls the
+user-owned Shortcut and applies its returned text to the active employer form.
+If the ChatGPT action is unavailable, copy the prompt to the ChatGPT app and
+paste the reply into Job Tracker. No account token or API key is shared.
 
 Open `ios/OpenJobTracker.xcodeproj` to build and install on iOS 17+.
 For a physical iPhone, select your Apple development team in Xcode’s
