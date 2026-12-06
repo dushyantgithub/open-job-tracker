@@ -171,6 +171,8 @@ struct BoardSearch {
         let applyUrl: URL?
         let descriptionPlain: String?
         let descriptionBodyPlain: String?
+        let description: String?
+        let descriptionBody: String?
         let lists: [Detail]?
         let categories: Category?
         let workplaceType: String?
@@ -397,7 +399,9 @@ struct BoardSearch {
                 let apply = post.applyUrl.flatMap(board.posting)
                 guard apply == nil || apply?.deletingLastPathComponent().path == url.path else { return nil }
                 let sections = (post.lists ?? []).map { "\($0.text)\n\(plainPosting($0.content))" }
-                let description = ([post.descriptionBodyPlain ?? post.descriptionPlain ?? ""] + sections).joined(separator:"\n\n")
+                let summary = postingText(plain:post.descriptionBodyPlain ?? post.descriptionPlain,
+                                          html:post.descriptionBody ?? post.description)
+                let description = ([summary] + sections).joined(separator:"\n\n")
                 let location = post.categories?.allLocations?.joined(separator:", ")
                 return Job(id:"\(board.id):\(post.id)",title:post.text,company:board.company,jobUrl:url,
                            jobDescription:String(description.prefix(24000)),location:location?.isEmpty == false ? location : post.categories?.location,
@@ -409,7 +413,7 @@ struct BoardSearch {
                 let application = post.applyUrl.flatMap(board.posting).flatMap { $0.deletingLastPathComponent().path == url.path ? $0 : nil }
                 let place = ([post.location].compactMap { $0 } + (post.secondaryLocations ?? []).compactMap(\.location)).joined(separator:", ")
                 return Job(id:"\(board.id):\(post.id ?? url.lastPathComponent)",title:post.title,company:board.company,jobUrl:url,
-                           jobDescription:String((post.descriptionPlain ?? plainPosting(post.descriptionHtml ?? "")).prefix(24000)),location:place,
+                           jobDescription:String(postingText(plain:post.descriptionPlain,html:post.descriptionHtml).prefix(24000)),location:place,
                            country:post.address?.postalAddress?.addressCountry,workMode:post.workplaceType ?? (post.isRemote == true ? "Remote" : nil),
                            discoverySource:source,applicationURL:application ?? url,sourceID:board.id)
             }
@@ -432,14 +436,21 @@ struct BoardSearch {
     }
 }
 
+private func postingText(plain: String?, html: String?) -> String {
+    if let html, html.localizedCaseInsensitiveContains("mailto:") { return plainPosting(html) }
+    return plain ?? plainPosting(html ?? "")
+}
+
 func plainPosting(_ source: String) -> String {
     var text = source
     for (encoded, decoded) in [("&amp;","&"),("&lt;","<"),("&gt;",">"),("&nbsp;"," "),("&quot;","\""),("&#39;","'"),("&rsquo;","’")] {
         text = text.replacingOccurrences(of:encoded,with:decoded)
     }
     text = text.replacingOccurrences(of:"(?is)<(script|style)[^>]*>.*?</\\1>",with:"",options:.regularExpression)
+    text = HiringManagerContact.preserveMailLinks(in:text)
     text = text.replacingOccurrences(of:"(?i)<(?:br ?/?|/p|/li|/div|/h[1-6])>",with:"\n",options:.regularExpression)
-    text = text.replacingOccurrences(of:"<[^>]+>",with:"",options:.regularExpression)
+    text = text.replacingOccurrences(of:#"(?is)<!--.*?-->|<![^>]*>|</?[a-z][a-z0-9:-]*(?=[\s/>])[^>]*>"#,
+                                     with:"",options:.regularExpression)
     text = text.replacingOccurrences(of:"\n{3,}",with:"\n\n",options:.regularExpression)
     return String(text.trimmed.prefix(24000))
 }

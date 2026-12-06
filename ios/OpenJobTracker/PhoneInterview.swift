@@ -14,7 +14,7 @@ enum PhoneInterview {
         }
     }
 
-    private static func requirements(_ jd: String) -> [String] {
+    static func requirements(_ jd: String) -> [String] {
         let pieces = sentences(jd)
         let terms = ["experience","develop","design","build","manage","responsible","implement","expertise","knowledge","ability","work with","collaborate","required","maintain","lead"]
         let relevant = pieces.filter { line in terms.contains(where:{ line.localizedCaseInsensitiveContains($0) }) }
@@ -61,7 +61,7 @@ enum PhoneInterview {
         Set(BoardSearch.roleWords(text).filter { $0.count >= 4 && !["experience","work","years","working","using","skills","team","ability","build"].contains($0) })
     }
 
-    private static func match(_ requirement: String, against excerpts: [String]) -> String? {
+    static func match(_ requirement: String, against excerpts: [String]) -> String? {
         let words = keywords(requirement)
         let ranked = excerpts.map { ($0, words.intersection(keywords($0)).count) }
         guard let best = ranked.max(by:{ $0.1 < $1.1 }), best.1 >= min(max(words.count,1),2) else { return nil }

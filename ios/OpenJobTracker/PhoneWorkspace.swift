@@ -1,5 +1,6 @@
 import Foundation
 import PDFKit
+import UniformTypeIdentifiers
 
 struct PhoneProfile: Codable {
     var roles = ""
@@ -31,6 +32,7 @@ struct PhoneProfile: Codable {
 }
 
 struct PhoneResume: Codable {
+    static let allowedTypes: [UTType] = [.pdf,.plainText,UTType(filenameExtension:"md") ?? .plainText]
     let filename: String
     let bytes: Data
     let text: String

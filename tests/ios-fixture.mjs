@@ -5,7 +5,7 @@ import { mobileBridge } from '../scripts/mobile-bridge.mjs';
 const token = 'a'.repeat(64);
 const jobs = [
   {id:'platform',title:'Platform Engineer',company:'Synthetic Company',location:'Remote',workMode:'Remote',region:'US',
-    jobUrl:'https://example.invalid/jobs/platform',jobDescription:'Operate a reliable service.',discoverySource:'Company careers',status:'discovered'},
+    jobUrl:'https://example.invalid/jobs/platform',jobDescription:'Operate a reliable service.\nHiring Manager: Ava Fixture <ava@employer.invalid>',discoverySource:'Company careers',status:'discovered'},
   {id:'data',title:'Data Engineer',company:'Synthetic Company',location:'Boston',jobUrl:'https://example.invalid/jobs/data',status:'discovered'},
 ];
 const requestId = 'fixture-mobile-request';

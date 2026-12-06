@@ -128,6 +128,70 @@ final class PhoneWorkspaceTests: XCTestCase {
         XCTAssertTrue(SearchOptions(countries:["GB"]).includes(sensing))
     }
 
+    func testOnlyExplicitHiringManagerEmailsAreOffered() {
+        let description = """
+        Questions for the hiring manager at ava@employer.invalid.
+        Hiring manager: Ava Fixture <ava@employer.invalid>
+        Hiring Manager:
+        Lee Fixture
+        lee+jobs@employer.invalid
+        Email privacy@employer.invalid for privacy requests.
+        For accommodations, contact the hiring manager at access@employer.invalid.
+        Hiring manager will coordinate interviews. Support: help@employer.invalid
+        Do not email the hiring manager at private@employer.invalid.
+        """
+        let contacts = HiringManagerContact.listed(in:description)
+        XCTAssertEqual(contacts.map(\.address),["ava@employer.invalid","lee+jobs@employer.invalid"])
+        XCTAssertEqual(contacts.last?.name,"Lee Fixture")
+        XCTAssertTrue(HiringManagerContact.listed(in:"Recruiter: recruiter@employer.invalid").isEmpty)
+        XCTAssertTrue(HiringManagerContact.listed(in:"Hiring manager: a@employer.invalid or b@employer.invalid").isEmpty)
+    }
+
+    func testHiringManagerMailLinkSurvivesFeedNormalization() throws {
+        let html = #"<p>Contact the hiring manager at <a href="mailto:ava+jobs@employer.invalid?subject=Hello&amp;bcc=other@employer.invalid">this email</a>.</p>"#
+        let board = try EmployerBoard(company:"Employer",address:"https://jobs.ashbyhq.com/employer")
+        let body = ["jobs":[[
+            "id":"fixture","title":"Backend Engineer","jobUrl":"https://jobs.ashbyhq.com/employer/fixture",
+            "descriptionPlain":"Contact the hiring manager at this email.","descriptionHtml":html
+        ]]]
+        let jobs = try BoardSearch.decode(JSONSerialization.data(withJSONObject:body),board:board)
+        let description = try XCTUnwrap(jobs.first?.jobDescription)
+        XCTAssertEqual(HiringManagerContact.listed(in:description).map(\.address),["ava+jobs@employer.invalid"])
+        XCTAssertFalse(description.contains("other@employer.invalid"))
+        let text = plainPosting("<p>Hiring Manager: Ava Fixture &lt;ava@employer.invalid&gt;</p>")
+        XCTAssertEqual(HiringManagerContact.listed(in:text).first?.address,"ava@employer.invalid")
+    }
+
+    func testHiringEmailDraftUsesResumeEvidenceAndExportsOriginalAttachment() throws {
+        let recipient = try XCTUnwrap(HiringManagerContact.listed(in:"Hiring Manager: Ava Fixture <ava+jobs@employer.invalid>").first)
+        let resume = try PhoneResume.parse(filename:"My Resume.txt",bytes:Data(resumeText.utf8))
+        let job = Job(id:"api",title:"Backend Engineer",company:"Fixture",
+                      jobDescription:"Design resilient APIs with PostgreSQL and improve reliability.")
+        var profile = PhoneProfile()
+        profile.givenName = "Sam"
+        profile.familyName = "Fixture"
+        var draft = HiringEmailDraft(contact:recipient,job:job,resume:resume,profile:profile)
+        XCTAssertEqual(draft.recipient,"ava+jobs@employer.invalid")
+        XCTAssertEqual(draft.subject,"Interest in Backend Engineer at Fixture")
+        XCTAssertTrue(draft.body.contains("Hello Ava Fixture,"))
+        XCTAssertTrue(draft.body.contains("Built resilient APIs using Django and PostgreSQL."))
+        XCTAssertTrue(draft.body.hasSuffix("Sam Fixture"))
+        draft.subject += "\r\nBcc: wrong@employer.invalid"
+        draft.body += "\nKeep this private & review it."
+        let url = try XCTUnwrap(draft.mailto.flatMap { URLComponents(url:$0,resolvingAgainstBaseURL:false) })
+        XCTAssertEqual(url.path,draft.recipient)
+        XCTAssertEqual(url.queryItems?.map(\.name),["subject","body"])
+        XCTAssertEqual(url.queryItems?.last?.value,draft.body)
+        let exported = String(decoding:draft.emailFile(resume:resume),as:UTF8.self)
+        XCTAssertTrue(exported.contains("To: ava+jobs@employer.invalid\r\n"))
+        XCTAssertFalse(exported.contains("\r\nBcc:"))
+        XCTAssertTrue(exported.contains("filename=\"My Resume.txt\""))
+        let marker = "Content-Disposition: attachment; filename=\"My Resume.txt\"\r\n\r\n"
+        let attachment = try XCTUnwrap(exported.components(separatedBy:marker).last)
+        let payload = try XCTUnwrap(attachment.components(separatedBy:"\r\n--").first)
+        XCTAssertEqual(Data(base64Encoded:payload,options:.ignoreUnknownCharacters),resume.bytes)
+    }
+
     func testPublicDirectoryRotatesBoardsAndSkipsSavedOrInvalidEntries() throws {
         let rows = (0..<15).map { #"["employer\#($0)",10]"# }.joined(separator:",")
         let json = #"{"providers":{"greenhouse":{"live":[\#(rows),["../unexpected",10]]},"ashby":{"live":[["another-company",4]]}}}"#

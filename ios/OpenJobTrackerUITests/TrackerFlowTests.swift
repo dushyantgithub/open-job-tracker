@@ -86,6 +86,10 @@ final class TrackerFlowTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Pending Submit"].exists)
         XCTAssertTrue(app.staticTexts["Pending Submit"].waitForExistence(timeout: 24))
         app.staticTexts["Platform Engineer"].tap()
+        app.buttons["emailHiringManager"].tap()
+        XCTAssertTrue(app.navigationBars["Email Hiring Manager"].waitForExistence(timeout:6))
+        XCTAssertTrue(app.descendants(matching:.any)["hiringEmailRecipient"].firstMatch.exists)
+        app.navigationBars["Email Hiring Manager"].buttons["Close"].tap()
         XCTAssertTrue(app.staticTexts["Open Filled Application"].exists || app.links["Open Filled Application"].exists)
         app.buttons["Record Employer Confirmation"].tap()
         let save = app.buttons["Save Confirmed Submission"]

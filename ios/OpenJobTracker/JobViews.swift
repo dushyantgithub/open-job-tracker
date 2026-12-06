@@ -220,6 +220,7 @@ struct JobDetail: View {
     @State private var showDiscard = false
     @State private var showEmployer = false
     @State private var employerForm: EmployerForm?
+    @State private var hiringContact: HiringManagerContact?
 
     private var liveJob: Job? {
         guard let state = model.state else { return nil }
@@ -236,6 +237,9 @@ struct JobDetail: View {
 
     var body: some View {
         let job = liveJob ?? initial
+        let description = job.jobDescription ?? ""
+        let contacts = HiringManagerContact.listed(in:description.localizedCaseInsensitiveContains("mailto:") ?
+                                                   plainPosting(description) : description)
         List {
             Section { JobRow(job:job,status: mode == .discarded ? "Discarded" : nil) }
             if canQueue, let state = model.state {
@@ -247,6 +251,21 @@ struct JobDetail: View {
                     if mode == .discarded {
                         Text("Start a new draft in Pending Review. You submit it yourself.")
                             .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            if !contacts.isEmpty {
+                Section("Hiring contact") {
+                    ForEach(contacts) { contact in
+                        Button {
+                            hiringContact = contact
+                        } label: {
+                            VStack(alignment:.leading,spacing:4) {
+                                Label("Email Hiring Manager",systemImage:"envelope")
+                                Text(contact.address).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        .accessibilityIdentifier("emailHiringManager")
                     }
                 }
             }
@@ -329,6 +348,9 @@ struct JobDetail: View {
             if let employerForm {
                 EmployerReviewView(form:employerForm,profile:model.phone.profile,resume:model.phone.resume)
             }
+        }
+        .sheet(item:$hiringContact) { contact in
+            HiringOutreachView(model:model,contact:contact,job:job)
         }
         .confirmationDialog("Discard this draft?",isPresented:$showDiscard,titleVisibility:.visible) {
             Button("Discard Draft",role:.destructive) {

@@ -66,6 +66,12 @@ The shortcut receives the prompt through the local clipboard, and a callback
 must match the current request. Answers without matching resume evidence are
 left blank. AI-use, verification and attestations remain manual.
 
+Hiring-manager outreach drafts use contact details explicitly listed in the
+posting and matching resume text on the iPhone. Generating the draft makes
+no network request. The iPhone passes the attachment to Mail when the user
+opens the composer, or writes it to the destination the user chooses in Files.
+Mail handles sending, and the draft action never records a job submission.
+
 For the optional Mac workspace, keep the desktop tracker and phone bridge bound to loopback. Use trusted HTTPS
 over an owner-private network to reach the bridge. Configure the network to allow
 only your devices. The bridge checks a random pairing key from macOS Keychain,

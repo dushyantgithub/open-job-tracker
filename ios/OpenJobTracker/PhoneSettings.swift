@@ -55,7 +55,7 @@ struct SettingsView: View {
             }
         }
         .navigationTitle("Settings")
-        .fileImporter(isPresented:$importing,allowedContentTypes:[.pdf,.plainText,UTType(filenameExtension:"md") ?? .plainText]) { result in
+        .fileImporter(isPresented:$importing,allowedContentTypes:PhoneResume.allowedTypes) { result in
             switch result {
             case .success(let url): Task { await model.importResume(url) }
             case .failure(let error): model.error = error.localizedDescription

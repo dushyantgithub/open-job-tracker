@@ -130,6 +130,11 @@ Mac off. A private iPhone workspace is separate from the desktop tracker.
    questions, certifications and unsupported answers stay with you.
    Review the employer’s form, submit there, and record the confirmation.
    **Review → Discarded Drafts → Reapply** starts a fresh draft for an open posting.
+   When a posting explicitly lists a hiring manager’s email, open the job and
+   choose **Email Hiring Manager**. Review the recipient and the draft based on
+   the role and your iPhone resume, then open it in Apple Mail with the resume
+   attached. You can also save the complete draft as an email file, or open
+   another email app and attach the resume there.
 4. For a submitted job, **Prepare for a Job** makes an on-device practice guide.
    **Prepare with ChatGPT** opens a prompt you can review and copy into your
    ChatGPT app or browser. Paste ChatGPT’s JSON reply back into Job Tracker to
