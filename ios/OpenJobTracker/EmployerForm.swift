@@ -272,32 +272,43 @@ struct EmployerReviewView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing:0) {
-                if !form.message.isEmpty {
-                    Text(form.message).font(.footnote).frame(maxWidth:.infinity,alignment:.leading).padding(12)
-                }
-                if !questionsForOwner.isEmpty {
-                    DisclosureGroup("Questions for you (\(questionsForOwner.count))") {
-                        ForEach(questionsForOwner) { question in
-                            Text(question.label).frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,3)
-                        }
+                VStack(alignment:.leading, spacing:10) {
+                    if !form.message.isEmpty {
+                        Text(form.message).font(.footnote).foregroundStyle(Skeuo.parchment)
+                            .frame(maxWidth:.infinity,alignment:.leading)
                     }
-                    .font(.footnote).padding(.horizontal,12)
-                }
-                if form.supportedPage {
-                    HStack {
-                        Button("Autofill Draft",systemImage:"wand.and.stars") {
-                            Task {
-                                appliedChatGPT = false
-                                await form.inspect(profile:profile,resume:resume,fill:true)
-                                if let context = form.answerContext(resume:resume) {
-                                    start(context)
-                                }
+                    if !questionsForOwner.isEmpty {
+                        DisclosureGroup("Questions for you (\(questionsForOwner.count))") {
+                            ForEach(questionsForOwner) { question in
+                                Text(question.label).frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,3)
                             }
                         }
-                        Spacer()
-                        Button("Check Form") { Task { await form.inspect(profile:profile,resume:nil,fill:false) } }
+                        .font(.footnote).foregroundStyle(Skeuo.parchment).tint(Skeuo.foil)
                     }
-                    .font(.footnote.weight(.semibold)).padding(12).disabled(form.working)
+                    if form.supportedPage {
+                        HStack(spacing:10) {
+                            Button("Autofill Draft",systemImage:"wand.and.stars") {
+                                Task {
+                                    appliedChatGPT = false
+                                    await form.inspect(profile:profile,resume:resume,fill:true)
+                                    if let context = form.answerContext(resume:resume) {
+                                        start(context)
+                                    }
+                                }
+                            }
+                            .buttonStyle(DeskKeyStyle(compact:true))
+                            Spacer()
+                            Button("Check Form") { Task { await form.inspect(profile:profile,resume:nil,fill:false) } }
+                                .buttonStyle(DeskKeyStyle(kind:.ivory, compact:true))
+                        }
+                        .disabled(form.working)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, form.message.isEmpty && questionsForOwner.isEmpty && !form.supportedPage ? 0 : 10)
+                .background { BlotterBackground() }
+                .overlay(alignment:.bottom) {
+                    Rectangle().fill(Color.black.opacity(0.35)).frame(height:1)
                 }
                 EmployerWebView(webView:form.webView)
             }
@@ -311,28 +322,33 @@ struct EmployerReviewView: View {
         .sheet(isPresented:$showAssistant) {
             NavigationStack {
                 Form {
-                    Section("Send to your ChatGPT account") {
-                        TextEditor(text:$prompt).frame(minHeight:150)
+                    DeskSection("Send to your ChatGPT account") {
+                        TextEditor(text:$prompt).inkWell(minHeight:150)
                         Button("Run ChatGPT Shortcut",systemImage:"bolt") { runShortcut() }
+                            .buttonStyle(DeskKeyStyle())
                         Toggle("Use the shortcut on future drafts",isOn:$automaticShortcut)
                         Button("Shortcut setup") { showShortcutHelp = true }
                         Button("Copy Prompt",systemImage:"doc.on.doc") { copyPrompt() }
+                            .buttonStyle(DeskKeyStyle(kind:.ivory))
                         Link("Open ChatGPT",destination:URL(string:"https://chatgpt.com/")!)
                     }
-                    Section("Paste a reply manually") {
+                    DeskSection("Paste a reply manually") {
                         TextField("ChatGPT JSON reply",text:$paste,axis:.vertical).lineLimit(3...9)
-                        Button("Fill Answers") { accept(paste) }.disabled(paste.trimmed.isEmpty || form.working)
+                        Button("Fill Answers") { accept(paste) }
+                            .buttonStyle(DeskKeyStyle())
+                            .disabled(paste.trimmed.isEmpty || form.working)
                     }
-                    if let answerError { Text(answerError).foregroundStyle(.red) }
+                    if let answerError { DeskSection { InkError(answerError) } }
                 }
-                .navigationTitle("Autofill with ChatGPT").navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Close") { showAssistant = false } } }
                 .alert("Set up the ChatGPT shortcut",isPresented:$showShortcutHelp) {
                     Button("Open Shortcuts") { openURL(URL(string:"shortcuts://")!) }
                     Button("Done",role:.cancel) {}
                 } message: {
                     Text("In Shortcuts, create Job Tracker Autofill. Add Ask ChatGPT from the ChatGPT app, pass it Shortcut Input, then add Stop and Output with the ChatGPT reply.")
                 }
+                .deskScreen()
+                .navigationTitle("Autofill with ChatGPT").navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Close") { showAssistant = false } } }
             }
         }
         .onOpenURL { url in

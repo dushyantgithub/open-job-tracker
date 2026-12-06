@@ -16,6 +16,8 @@
     <key>CFBundleURLSchemes</key><array><string>openjobtracker</string></array>
   </dict></array>
   <key>UILaunchScreen</key><dict/>
+  <key>UIStatusBarStyle</key><string>UIStatusBarStyleLightContent</string>
+  <key>UIViewControllerBasedStatusBarAppearance</key><false/>
   <key>UISupportedInterfaceOrientations</key>
   <array>
     <string>UIInterfaceOrientationPortrait</string>

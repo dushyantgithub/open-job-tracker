@@ -9,26 +9,26 @@ struct SettingsView: View {
     var body: some View {
         Form {
             if model.connected {
-                Section("Mac workspace") {
+                DeskSection("Mac workspace") {
                     Button("Use iPhone Workspace") { model.switchToPhone(); onConnect() }
+                        .buttonStyle(DeskKeyStyle(kind:.ivory))
                     if let profile = model.state?.profile {
                         LabeledContent("Mac resume",value:profile.resumeName ?? "None")
                         if !profile.roles.isEmpty { LabeledContent("Roles",value:profile.roles.joined(separator:", ")) }
                     }
                 }
             }
-            Section("iPhone Resume") {
+            DeskSection("iPhone Resume", footer:"Choose a text PDF, TXT, or Markdown file. Up to 1 MiB.") {
                 if let resume = model.phone.resume { LabeledContent("Saved on iPhone",value:resume.filename) }
                 Button(model.phone.resume == nil ? "Upload Resume" : "Replace Resume",systemImage:"doc.badge.plus") {
                     if model.connected { model.switchToPhone() }
                     importing = true
                 }
+                .buttonStyle(DeskKeyStyle(kind:model.phone.resume == nil ? .brass : .ivory))
                 .accessibilityIdentifier("uploadPhoneResume")
                 .disabled(model.busy)
-                Text("Choose a text PDF, TXT, or Markdown file. Up to 1 MiB.")
-                    .font(.footnote).foregroundStyle(.secondary)
             }
-            Section("Search & application profile") {
+            DeskSection("Search & application profile") {
                 NavigationLink {
                     PhoneProfileView(model:model)
                 } label: {
@@ -39,21 +39,19 @@ struct SettingsView: View {
                     LabeledContent("Roles",value:model.phone.profile.targetRoles.joined(separator:", "))
                 }
             }
-            Section("Where to search") {
+            DeskSection("Where to search") {
                 NavigationLink {
                     SourceDirectoryView(model:model)
                 } label: {
                     LabeledContent("Job Sources",value:"\(model.phone.enabledBoards.count) feeds")
                 }
             }
-            Section("Optional desktop connection") {
+            DeskSection("Optional desktop connection",
+                        footer:model.connected ? nil : "The iPhone workspace works with the Mac off. Mac and iPhone workspaces have separate job histories.") {
                 NavigationLink("Mac Workspace") { MacConnectionView(model:model,onConnect:onConnect) }
-                if !model.connected {
-                    Text("The iPhone workspace works with the Mac off. Mac and iPhone workspaces have separate job histories.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
             }
         }
+        .deskScreen()
         .navigationTitle("Settings")
         .fileImporter(isPresented:$importing,allowedContentTypes:[.pdf,.plainText,UTType(filenameExtension:"md") ?? .plainText]) { result in
             switch result {
@@ -79,14 +77,14 @@ private struct PhoneProfileView: View {
 
     var body: some View {
         Form {
-            Section("Job search") {
+            DeskSection("Job search") {
                 TextField("Target roles, separated by commas",text:$profile.roles,axis:.vertical).accessibilityIdentifier("phoneRoles")
                 TextField("Additional location keywords (optional)",text:$profile.locations,axis:.vertical)
                 Stepper("Draft limit: \(profile.batchLimit)",value:$profile.batchLimit,in:1...min(100,profile.totalLimit))
                 Stepper("Total application limit: \(profile.totalLimit)",value:$profile.totalLimit,in:max(profile.batchLimit,model.phone.submitted.count)...1000,step:1)
             }
             SearchOptionsSection(options:$search)
-            Section("Contact fields for draft forms") {
+            DeskSection("Contact fields for draft forms") {
                 TextField("First name",text:$profile.givenName).textContentType(.givenName)
                 TextField("Last name",text:$profile.familyName).textContentType(.familyName)
                 TextField("Email",text:$profile.email).textContentType(.emailAddress).keyboardType(.emailAddress)
@@ -96,13 +94,13 @@ private struct PhoneProfileView: View {
                 TextField("LinkedIn URL",text:$profile.linkedin).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                 TextField("Portfolio URL",text:$profile.portfolio).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
             }
-            Section("Saved application answers") {
+            DeskSection("Saved application answers",
+                        footer:"Enter one exact application question and answer per line. The app fills matching fields from these answers on your iPhone.") {
                 TextField("Question: Answer",text:Binding(get:{ profile.applicationFacts ?? "" },set:{ profile.applicationFacts = String($0.prefix(8000)) }),axis:.vertical)
                     .lineLimit(3...8)
-                Text("Enter one exact application question and answer per line. The app fills matching fields from these answers on your iPhone.")
-                    .font(.footnote).foregroundStyle(.secondary)
             }
         }
+        .deskScreen()
         .navigationTitle("iPhone Profile")
         .toolbar {
             ToolbarItem(placement:.confirmationAction) { Button("Save") {
@@ -123,9 +121,10 @@ private struct MacConnectionView: View {
 
     var body: some View {
         Form {
-            Section("Private bridge") {
+            DeskSection("Private bridge") {
                 if model.macPaired && !model.connected {
                     Button("Use Saved Mac Workspace") { Task { if await model.switchToMac() { onConnect() } } }
+                        .buttonStyle(DeskKeyStyle(kind:.ivory))
                 }
                 TextField("HTTPS address",text:$address)
                     .textContentType(.URL).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -141,12 +140,16 @@ private struct MacConnectionView: View {
                             onConnect()
                         }
                     }
-                }.disabled(address.isEmpty || key.isEmpty || model.busy)
+                }
+                .buttonStyle(DeskKeyStyle())
+                .disabled(address.isEmpty || key.isEmpty || model.busy)
                 if model.macPaired {
                     Button("Forget Mac Connection",role:.destructive) { model.forgetMac(); address = ""; key = "" }
+                        .buttonStyle(DeskKeyStyle(kind:.enamel))
                 }
             }
         }
+        .deskScreen()
         .navigationTitle("Mac Workspace")
         .onAppear { address = model.address }
     }

@@ -23,13 +23,14 @@ struct FoundView: View {
             options.includes(job)
         }
     }
+    private var filtersActive: Bool { !place.isEmpty || !source.isEmpty || options != SearchOptions() }
 
     var body: some View {
         let filtered = self.filtered
         List {
             if let state = model.state {
-                Section {
-                    HStack(spacing:12) {
+                DeskSection {
+                    HStack(spacing:10) {
                         TextField("Search jobs", text:$query)
                             .focused($searchFocused).submitLabel(.search)
                             .onSubmit { searchFocused = false }
@@ -37,70 +38,110 @@ struct FoundView: View {
                         Button("Filters", systemImage:"line.3.horizontal.decrease") {
                             searchFocused = false
                             showFilters = true
-                        }.buttonStyle(.borderless)
+                        }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(DeskKeyStyle(kind:.ivory, compact:true))
+                        .overlay(alignment:.topTrailing) {
+                            if filtersActive {
+                                Circle().fill(Skeuo.StampInk.red).frame(width:9, height:9)
+                                    .overlay(Circle().strokeBorder(.white.opacity(0.7), lineWidth:1))
+                                    .offset(x:3, y:-3)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        .accessibilityValue(filtersActive ? "On" : "")
                     }
                 }
-                Section {
-                    if state.profile.resumeName == nil || state.profile.roles.isEmpty {
-                        Button("Add Resume or Edit Profile",systemImage:"person.crop.circle") { openSettings() }
+                DeskSection {
+                    VStack(alignment:.leading, spacing:14) {
+                        HStack(spacing:14) {
+                            Odometer(value:state.remaining)
+                            VStack(alignment:.leading, spacing:3) {
+                                Text("Drafts left").font(Skeuo.typed(18, .headline))
+                                Text("\(filtered.count) of \(jobs.count) jobs shown")
+                                    .font(.footnote).foregroundStyle(Skeuo.inkSoft)
+                            }
+                        }
+                        .accessibilityElement(children:.combine)
+                        if state.active != nil || state.run.status == "blocked" || (!model.connected && !state.run.message.isEmpty) {
+                            MarginNote(state.run.message)
+                        }
+                        if state.profile.resumeName == nil || state.profile.roles.isEmpty {
+                            Button("Add Resume or Edit Profile",systemImage:"person.crop.circle") { openSettings() }
+                                .buttonStyle(DeskKeyStyle(kind:.ivory))
+                        }
+                        Button("Find Jobs", systemImage: "magnifyingglass") {
+                            Task { await model.send(.init(action:"discover")) }
+                        }
+                        .buttonStyle(DeskKeyStyle())
+                        .disabled(state.active != nil || state.profile.resumeName == nil || state.profile.roles.isEmpty || model.busy)
+                        Button("Apply All (\(filtered.count))", systemImage: "tray.and.arrow.down") {
+                            allIDs = filtered.map(\.id)
+                            confirmAll = true
+                        }
+                        .buttonStyle(DeskKeyStyle(kind:.ivory))
+                        .disabled(filtered.isEmpty || state.active != nil || filtered.count > state.remaining || model.busy)
+                        if filtered.count > state.remaining, state.remaining > 0 {
+                            MarginNote("Narrow your filters to prepare all visible jobs.")
+                        }
                     }
-                    if state.active != nil || state.run.status == "blocked" || (!model.connected && !state.run.message.isEmpty) {
-                        Text(state.run.message).font(.footnote).foregroundStyle(.secondary)
-                    }
-                    Button("Find Jobs", systemImage: "magnifyingglass") {
-                        Task { await model.send(.init(action:"discover")) }
-                    }
-                    .disabled(state.active != nil || state.profile.resumeName == nil || state.profile.roles.isEmpty || model.busy)
+                    .padding(.vertical, 8)
                     if !model.connected {
                         NavigationLink("Browse Job Sources") { SourceDirectoryView(model:model) }
                     }
-                    Button("Apply All (\(filtered.count))", systemImage: "tray.and.arrow.down") {
-                        allIDs = filtered.map(\.id)
-                        confirmAll = true
-                    }
-                    .disabled(filtered.isEmpty || state.active != nil || filtered.count > state.remaining || model.busy)
-                    Text("\(filtered.count) of \(jobs.count) jobs shown · Draft limit \(state.remaining)")
-                        .font(.footnote).foregroundStyle(.secondary)
-                    if filtered.count > state.remaining, state.remaining > 0 {
-                        Text("Narrow your filters to prepare all visible jobs.").font(.footnote).foregroundStyle(.secondary)
-                    }
                 }
                 if jobs.isEmpty {
-                    ContentUnavailableView("No found jobs", systemImage:"briefcase", description: Text("Use Find Jobs to search with your saved profile."))
+                    Section {
+                        DeskEmptyState(title:"No found jobs", systemImage:"briefcase", message:"Use Find Jobs to search with your saved profile.")
+                    }.onIndexCard()
                 } else if filtered.isEmpty {
-                    ContentUnavailableView.search
+                    Section {
+                        DeskEmptyState(title:"No matching jobs", systemImage:"magnifyingglass", message:"Change your search or clear your filters.")
+                    }.onIndexCard()
                 }
                 ForEach(filtered) { job in
-                    HStack {
-                        NavigationLink { JobDetail(model:model, initial:job, mode:.found) } label: { JobRow(job:job) }
-                        Button("Apply") { Task { await model.send(.init(action:"mobile_prepare", jobIds:[job.id])) } }
-                            .buttonStyle(.bordered).disabled(state.active != nil || state.remaining == 0 || model.busy)
+                    Section {
+                        HStack(spacing:8) {
+                            NavigationLink { JobDetail(model:model, initial:job, mode:.found) } label: { JobRow(job:job) }
+                            Button("Apply") { Task { await model.send(.init(action:"mobile_prepare", jobIds:[job.id])) } }
+                                .buttonStyle(DeskKeyStyle(kind:.ivory, compact:true))
+                                .disabled(state.active != nil || state.remaining == 0 || model.busy)
+                        }
                     }
+                    .onIndexCard()
                 }
             } else {
-                ProgressView("Connecting to tracker…")
+                LoadingCard()
             }
         }
-        .navigationTitle("Found Jobs")
-        .refreshable { await model.refresh() }
-        .sheet(isPresented:$showFilters) {
-            NavigationStack {
-                Form {
-                    filterPicker("Location", selection:$place, values:jobs.map(\.place))
-                    filterPicker("Source", selection:$source, values:jobs.compactMap(\.discoverySource))
-                    SearchOptionsSection(options:$options)
-                    Button("Clear Filters") { place = ""; source = ""; options = SearchOptions(); query = "" }
-                }
-                .navigationTitle("Filters")
-                .toolbar { ToolbarItem(placement:.confirmationAction) { Button("Done") { showFilters = false } } }
-            }
-        }
+        .listSectionSpacing(.compact)
         .confirmationDialog("Prepare \(allIDs.count) filtered applications?", isPresented:$confirmAll, titleVisibility:.visible) {
             Button(allIDs.count == 1 ? "Prepare 1 Draft" : "Prepare \(allIDs.count) Drafts") {
                 let ids = allIDs
                 Task { await model.send(.init(action:"mobile_prepare", jobIds:ids)) }
             }
         } message: { Text("Only the jobs visible when you tapped Apply All will be queued. You submit each application yourself.") }
+        .deskScreen()
+        .navigationTitle("Found Jobs")
+        .refreshable { await model.refresh() }
+        .sheet(isPresented:$showFilters) {
+            NavigationStack {
+                Form {
+                    DeskSection("Results") {
+                        filterPicker("Location", selection:$place, values:jobs.map(\.place))
+                        filterPicker("Source", selection:$source, values:jobs.compactMap(\.discoverySource))
+                    }
+                    SearchOptionsSection(options:$options)
+                    DeskSection {
+                        Button("Clear Filters") { place = ""; source = ""; options = SearchOptions(); query = "" }
+                            .buttonStyle(DeskKeyStyle(kind:.ivory))
+                    }
+                }
+                .deskScreen()
+                .navigationTitle("Filters")
+                .toolbar { ToolbarItem(placement:.confirmationAction) { Button("Done") { showFilters = false } } }
+            }
+        }
     }
 
     private func filterPicker(_ title: String, selection: Binding<String>, values: [String]) -> some View {
@@ -110,6 +151,19 @@ struct FoundView: View {
                 Text($0).tag($0)
             }
         }
+    }
+}
+
+/// Shown while the tracker state is loading.
+struct LoadingCard: View {
+    var body: some View {
+        Section {
+            ProgressView("Connecting to tracker…")
+                .tint(Skeuo.inkGreen)
+                .frame(maxWidth:.infinity)
+                .padding(.vertical, 18)
+        }
+        .onIndexCard()
     }
 }
 
@@ -141,30 +195,42 @@ struct JobList: View {
             if let state = model.state {
                 let jobs = kind == .pending ? state.pending : state.submitted
                 if kind == .pending {
-                    NavigationLink {
-                        DiscardedDraftList(model:model)
-                    } label: {
-                        LabeledContent("Discarded Drafts",value:String(state.discarded?.count ?? 0))
+                    DeskSection {
+                        NavigationLink {
+                            DiscardedDraftList(model:model)
+                        } label: {
+                            LabeledContent("Discarded Drafts",value:String(state.discarded?.count ?? 0))
+                        }
+                        if state.active != nil || state.run.status == "blocked" || state.run.status == "paused" {
+                            MarginNote(state.run.message)
+                        }
                     }
-                }
-                if kind == .pending, state.active != nil || state.run.status == "blocked" || state.run.status == "paused" {
-                    Text(state.run.message).font(.footnote).foregroundStyle(.secondary)
                 }
                 if jobs.isEmpty {
-                    ContentUnavailableView("No jobs here yet", systemImage:kind == .prepare ? "book" : "tray", description:Text(kind.empty))
+                    Section {
+                        DeskEmptyState(title:"No jobs here yet", systemImage:kind == .prepare ? "book" : "tray", message:kind.empty)
+                    }.onIndexCard()
                 }
                 ForEach(jobs) { job in
-                    NavigationLink {
-                        if kind == .prepare { InterviewView(model:model,job:job) }
-                        else { JobDetail(model:model, initial:job, mode:kind == .pending ? .pending : .submitted) }
-                    } label: {
-                        JobRow(job:job, status:kind == .pending ? reviewStatus(job, state:state, phoneOnly:!model.connected) : nil)
+                    Section {
+                        NavigationLink {
+                            if kind == .prepare { InterviewView(model:model,job:job) }
+                            else { JobDetail(model:model, initial:job, mode:kind == .pending ? .pending : .submitted) }
+                        } label: {
+                            JobRow(job:job, status:kind == .pending ? reviewStatus(job, state:state, phoneOnly:!model.connected) : nil)
+                        }
                     }
+                    .onIndexCard()
                 }
             } else {
-                ProgressView("Connecting to tracker…")
+                LoadingCard()
             }
         }
+        .listSectionSpacing(.compact)
+        .confirmationDialog("Pause this run?", isPresented:$confirmPause, titleVisibility:.visible) {
+            Button("Pause Run", role:.destructive) { Task { await model.send(.init(action:"pause"),path:"api/pause") } }
+        }
+        .deskScreen()
         .navigationTitle(kind.title)
         .refreshable { await model.refresh() }
         .toolbar {
@@ -172,9 +238,6 @@ struct JobList: View {
                ["discover","mobile_prepare"].contains(active.purpose), model.state?.run.status != "awaiting_review" {
                 Button("Pause", systemImage:"pause.circle") { confirmPause = true }.disabled(model.busy)
             }
-        }
-        .confirmationDialog("Pause this run?", isPresented:$confirmPause, titleVisibility:.visible) {
-            Button("Pause Run", role:.destructive) { Task { await model.send(.init(action:"pause"),path:"api/pause") } }
         }
     }
 }
@@ -197,14 +260,21 @@ struct DiscardedDraftList: View {
         List {
             let drafts = model.state?.discarded ?? []
             if drafts.isEmpty {
-                ContentUnavailableView("No discarded drafts",systemImage:"archivebox")
+                Section {
+                    DeskEmptyState(title:"No discarded drafts", systemImage:"archivebox", message:"Drafts you discard are kept here so you can reapply.")
+                }.onIndexCard()
             }
             ForEach(drafts) { job in
-                NavigationLink { JobDetail(model:model,initial:job,mode:.discarded) } label: {
-                    JobRow(job:job,status:"Discarded")
+                Section {
+                    NavigationLink { JobDetail(model:model,initial:job,mode:.discarded) } label: {
+                        JobRow(job:job,status:"Discarded")
+                    }
                 }
+                .onIndexCard()
             }
         }
+        .listSectionSpacing(.compact)
+        .deskScreen()
         .navigationTitle("Discarded Drafts")
         .refreshable { await model.refresh() }
     }
@@ -237,49 +307,51 @@ struct JobDetail: View {
     var body: some View {
         let job = liveJob ?? initial
         List {
-            Section { JobRow(job:job,status: mode == .discarded ? "Discarded" : nil) }
+            Section { JobRow(job:job,status: mode == .discarded ? "Discarded" : nil) }.onIndexCard()
             if canQueue, let state = model.state {
-                Section {
+                DeskSection(footer:mode == .discarded ? "Start a new draft in Pending Review. You submit it yourself." : nil) {
                     Button(mode == .discarded ? "Reapply" : "Apply", systemImage:"tray.and.arrow.down") {
                         Task { if await model.send(.init(action:"mobile_prepare",jobIds:[job.id])) { dismiss() } }
                     }
+                    .buttonStyle(DeskKeyStyle())
                     .disabled(state.active != nil || state.remaining == 0 || model.busy || !job.postingIsOpen)
-                    if mode == .discarded {
-                        Text("Start a new draft in Pending Review. You submit it yourself.")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
                 }
             }
             if let receipt = job.confirmation {
-                Section("Employer confirmation") {
+                DeskSection("Employer confirmation") {
                     Text(receipt).textSelection(.enabled)
-                    if let appliedAt = job.appliedAt.flatMap(parseDate) { Text(appliedAt.formatted(date:.abbreviated,time:.shortened)).foregroundStyle(.secondary) }
+                    if let appliedAt = job.appliedAt.flatMap(parseDate) {
+                        Text(appliedAt.formatted(date:.abbreviated,time:.shortened)).foregroundStyle(Skeuo.inkSoft)
+                    }
                 }
             }
             if mode == .pending, let state = model.state, state.pending.contains(where: {$0.id == job.id}) {
-                Section("Application") {
-                    Text(reviewStatus(job,state:state,phoneOnly:!model.connected)).font(.headline)
+                DeskSection("Application") {
+                    Stamp(reviewStatus(job,state:state,phoneOnly:!model.connected))
                     if !model.connected {
                         if job.browserApplication == true, let url = job.applicationURL ?? job.jobUrl {
                             Link(destination:url) { Label("Open Application in Browser",systemImage:"arrow.up.right.square") }
-                            Text("Sign in on the portal if required, then review and submit your application there.")
-                                .font(.footnote).foregroundStyle(.secondary)
+                            MarginNote("Sign in on the portal if required, then review and submit your application there.")
                         } else {
                             Button("Open Employer Form",systemImage:"arrow.up.right.square") {
                                 employerForm = model.employerForm(job)
                                 showEmployer = true
                             }
-                            Text("Use Autofill Draft on the employer form, review the answers, then submit yourself.")
-                                .font(.footnote).foregroundStyle(.secondary)
+                            .buttonStyle(DeskKeyStyle())
+                            MarginNote("Use Autofill Draft on the employer form, review the answers, then submit yourself.")
                         }
-                        Button("Record Employer Confirmation") { showReceipt = true }.disabled(model.busy)
-                        Button("Discard Draft",role:.destructive) { showDiscard = true }.disabled(model.busy)
+                        Button("Record Employer Confirmation") { showReceipt = true }
+                            .buttonStyle(DeskKeyStyle(kind:.ivory)).disabled(model.busy)
+                        Button("Discard Draft",role:.destructive) { showDiscard = true }
+                            .buttonStyle(DeskKeyStyle(kind:.enamel)).disabled(model.busy)
                     }
-                    if let reason = job.reason { Text(reason).foregroundStyle(.secondary) }
+                    if let reason = job.reason { Text(reason).foregroundStyle(Skeuo.inkSoft) }
                     if job.status == "blocked" {
                         Button("Retry Preparation") {
                             Task { await model.send(.init(action:"mobile_prepare",jobIds:[job.id])) }
-                        }.disabled(state.active != nil || state.remaining == 0 || model.busy)
+                        }
+                        .buttonStyle(DeskKeyStyle())
+                        .disabled(state.active != nil || state.remaining == 0 || model.busy)
                     }
                     if let review = job.review, state.reviewing(job) {
                         Text(review.summary)
@@ -287,28 +359,29 @@ struct JobDetail: View {
                         LabeledContent("Uploaded files", value:review.uploadedFiles.joined(separator:", "))
                         if let url = review.editableURL, !review.expired {
                             Link(destination:url) { Label("Open Filled Application",systemImage:"arrow.up.right.square") }
-                            Text("Review and edit the actual fields in your browser. Submit on the employer’s page, then record its receipt here.")
-                                .font(.footnote).foregroundStyle(.secondary)
+                            MarginNote("Review and edit the actual fields in your browser. Submit on the employer’s page, then record its receipt here.")
                         } else {
-                            Text(review.expired ? "Reopen the original employer session to check whether the draft or a receipt is still available." :
-                                "Open the original prepared application from the desktop tracker.").font(.footnote).foregroundStyle(.secondary)
+                            MarginNote(review.expired ? "Reopen the original employer session to check whether the draft or a receipt is still available." :
+                                "Open the original prepared application from the desktop tracker.")
                         }
-                        Button("Record Employer Confirmation") { showReceipt = true }.disabled(model.busy)
-                        Button("Discard Draft", role:.destructive) { showDiscard = true }.disabled(model.busy)
+                        Button("Record Employer Confirmation") { showReceipt = true }
+                            .buttonStyle(DeskKeyStyle(kind:.ivory)).disabled(model.busy)
+                        Button("Discard Draft", role:.destructive) { showDiscard = true }
+                            .buttonStyle(DeskKeyStyle(kind:.enamel)).disabled(model.busy)
                     }
                 }
             }
-            if let summary = job.fitSummary { Section("Why it matches") { Text(summary) } }
+            if let summary = job.fitSummary { DeskSection("Why it matches") { Text(summary) } }
             if let snippet = job.discoverySnippet, !snippet.isEmpty {
-                Section("Search result excerpt") { Text(snippet).textSelection(.enabled) }
+                DeskSection("Search result excerpt") { Text(snippet).textSelection(.enabled) }
             }
-            if let description = job.jobDescription { Section("Job description") { Text(description).textSelection(.enabled) } }
-            Section("Posting") {
+            if let description = job.jobDescription { DeskSection("Job description") { Text(description).textSelection(.enabled) } }
+            DeskSection("Posting") {
                 let arrangement = WorkArrangement.detect(job)
                 let visa = VisaSupport.detect(job)
                 LabeledContent("Work arrangement",value:arrangement.label)
                 LabeledContent("Visa sponsorship",value:visa.status.label)
-                if let evidence = visa.evidence { Text(evidence).font(.footnote).foregroundStyle(.secondary) }
+                if let evidence = visa.evidence { MarginNote(evidence) }
                 if let salary = job.advertisedSalary { LabeledContent("Compensation",value:salary) }
                 if let source = job.discoverySource { LabeledContent("Source",value:source) }
                 if let url = job.jobUrl, url.scheme == "https", url.user == nil, url.password == nil {
@@ -320,6 +393,13 @@ struct JobDetail: View {
                 }
             }
         }
+        .listSectionSpacing(.compact)
+        .confirmationDialog("Discard this draft?",isPresented:$showDiscard,titleVisibility:.visible) {
+            Button("Discard Draft",role:.destructive) {
+                Task { if await model.send(.init(action:"discard",id:job.id),path:"api/review") { dismiss() } }
+            }
+        } message: { Text("If you already submitted, record the employer confirmation instead.") }
+        .deskScreen()
         .navigationTitle("Job Details").navigationBarTitleDisplayMode(.inline)
         .task(id:initial.id) { await model.loadPostingDetails(initial) }
         .sheet(isPresented:$showReceipt) {
@@ -330,11 +410,6 @@ struct JobDetail: View {
                 EmployerReviewView(form:employerForm,profile:model.phone.profile,resume:model.phone.resume)
             }
         }
-        .confirmationDialog("Discard this draft?",isPresented:$showDiscard,titleVisibility:.visible) {
-            Button("Discard Draft",role:.destructive) {
-                Task { if await model.send(.init(action:"discard",id:job.id),path:"api/review") { dismiss() } }
-            }
-        } message: { Text("If you already submitted, record the employer confirmation instead.") }
         .refreshable { await model.refresh() }
     }
 }
@@ -350,11 +425,8 @@ struct ReceiptView: View {
 
     var body: some View {
         Form {
-            Section {
-                Text(job.title).font(.headline)
-                Text(job.company)
-            }
-            Section {
+            Section { JobRow(job:job) }.onIndexCard()
+            DeskSection("Employer receipt", footer:"Use the employer’s success page or confirmation email. A completed form alone doesn’t count.") {
                 TextField("Confirmation text or receipt reference",text:$evidence,axis:.vertical)
                     .lineLimit(3...8).focused($evidenceFocused).accessibilityIdentifier("receiptEvidence")
                 DatePicker("Submitted at",selection:$time,in:...Date())
@@ -362,32 +434,36 @@ struct ReceiptView: View {
                     attested.toggle()
                     evidenceFocused = false
                 } label: {
-                    Label("I submitted it and saw this confirmation", systemImage:attested ? "checkmark.square.fill" : "square")
-                        .frame(maxWidth:.infinity,alignment:.leading)
-                        .contentShape(Rectangle())
+                    Label {
+                        Text("I submitted it and saw this confirmation").foregroundStyle(Skeuo.ink)
+                    } icon: {
+                        Image(systemName:attested ? "checkmark.square.fill" : "square")
+                            .foregroundStyle(attested ? Skeuo.inkGreen : Skeuo.inkSoft)
+                    }
+                    .frame(maxWidth:.infinity,alignment:.leading)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityValue(attested ? "Confirmed" : "Unconfirmed")
                 .accessibilityIdentifier("receiptAttestation")
-            } header: {
-                Text("Employer receipt")
-            } footer: {
-                Text("Use the employer’s success page or confirmation email. A completed form alone doesn’t count.")
             }
-            Section {
+            DeskSection {
                 Button("Save Confirmed Submission") {
                     let action = TrackerAPI.Action(action:"record_submission",id:job.id,
                         confirmation:evidence,appliedAt:time.ISO8601Format(Date.ISO8601FormatStyle(includingFractionalSeconds:true)),confirmedByUser:attested)
                     Task { if await model.send(action,path:"api/review") { dismiss() } }
-                }.disabled(!attested || evidence.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || model.busy)
+                }
+                .buttonStyle(DeskKeyStyle())
+                .disabled(!attested || evidence.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || model.busy)
             }
         }
-        .navigationTitle("Record Confirmation").navigationBarTitleDisplayMode(.inline)
         .alert("Couldn’t Save Confirmation", isPresented: Binding(
             get: { model.error != nil }, set: { if !$0 { model.error = nil } }
         )) {
             Button("OK", role: .cancel) { model.error = nil }
         } message: { Text(model.error ?? "") }
+        .deskScreen()
+        .navigationTitle("Record Confirmation").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() }.disabled(model.busy) } }
     }
 }
@@ -410,8 +486,8 @@ struct InterviewView: View {
 
     var body: some View {
         List {
-            Section { JobRow(job:job) }
-            Section("Job description") {
+            Section { JobRow(job:job) }.onIndexCard()
+            DeskSection("Job description") {
                 if let saved = results?.description ?? job.jobDescription, !saved.isEmpty {
                     Text(saved).textSelection(.enabled)
                 } else {
@@ -420,7 +496,7 @@ struct InterviewView: View {
                     }
                     TextField("Paste the job description",text:$description,axis:.vertical).lineLimit(4...10)
                 }
-                if let error { Text(error).foregroundStyle(.red) }
+                if let error { InkError(error) }
                 if task != nil { ProgressView(model.connected ? "Generating with Codex…" : "Building your practice plan…") }
                 if results == nil {
                     Button("Generate Interview Plan",systemImage:"sparkles") {
@@ -430,11 +506,13 @@ struct InterviewView: View {
                             do { results = try await model.interview(job,description:description.trimmingCharacters(in:.whitespacesAndNewlines)) }
                             catch { if !Task.isCancelled { self.error = error.localizedDescription } }
                         }
-                    }.disabled(task != nil || ((job.jobDescription ?? "").isEmpty && description.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty))
+                    }
+                    .buttonStyle(DeskKeyStyle())
+                    .disabled(task != nil || ((job.jobDescription ?? "").isEmpty && description.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty))
                 }
             }
             if !model.connected {
-                Section("ChatGPT") {
+                DeskSection("ChatGPT") {
                     Button("Prepare with ChatGPT",systemImage:"bubble.left.and.bubble.right") {
                         do {
                             prompt = try model.interviewPrompt(job,description:interviewDescription)
@@ -442,68 +520,75 @@ struct InterviewView: View {
                             chatError = nil
                             showChatGPT = true
                         } catch { self.error = error.localizedDescription }
-                    }.disabled(interviewDescription.trimmed.isEmpty)
-                    Text("Review the prompt, use your own ChatGPT account, then paste the result here.")
-                        .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(DeskKeyStyle(kind:.ivory))
+                    .disabled(interviewDescription.trimmed.isEmpty)
+                    MarginNote("Review the prompt, use your own ChatGPT account, then paste the result here.")
                 }
             }
             if let results {
-                Section("Likely questions and sample answers") {
+                DeskSection("Likely questions and sample answers") {
                     ForEach(Array(results.questions.enumerated()),id:\.offset) { _, item in
                         VStack(alignment:.leading,spacing:8) {
-                            Text(item.question).font(.headline)
+                            Text(item.question).font(Skeuo.typed(17, .headline))
                             Text(item.sampleAnswer)
                             if !item.resumeEvidence.isEmpty {
-                                Text("Resume evidence: “\(item.resumeEvidence)”").font(.footnote).foregroundStyle(.secondary)
+                                MarginNote("Resume evidence: “\(item.resumeEvidence)”")
                             }
                         }.padding(.vertical,4)
                     }
                 }
-                Section("Skills gaps") {
+                DeskSection("Skills gaps") {
                     if results.gaps.isEmpty { Text("No gaps identified from the supplied material.") }
                     ForEach(Array(results.gaps.enumerated()),id:\.offset) { _, item in
                         VStack(alignment:.leading,spacing:8) {
-                            Text(item.requirement).font(.headline)
+                            Text(item.requirement).font(Skeuo.typed(17, .headline))
                             Text(item.assessment)
-                            Text(item.practice).foregroundStyle(.secondary)
+                            Text(item.practice).foregroundStyle(Skeuo.inkSoft)
                         }.padding(.vertical,4)
                     }
                 }
-                Section("Preparation plan") {
+                DeskSection("Preparation plan") {
                     ForEach(Array(results.plan.enumerated()),id:\.offset) { _, item in
                         VStack(alignment:.leading,spacing:8) {
-                            Text(item.session + " · " + item.duration).font(.headline)
+                            Text(item.session + " · " + item.duration).font(Skeuo.typed(17, .headline))
                             ForEach(Array(item.tasks.enumerated()),id:\.offset) { _, step in Text("• " + step) }
-                            Label(item.deliverable,systemImage:"checkmark.seal").foregroundStyle(Color.trackerAccent)
+                            Label(item.deliverable,systemImage:"checkmark.seal.fill").foregroundStyle(Skeuo.StampInk.green)
                         }.padding(.vertical,4)
                     }
                 }
             }
         }
+        .listSectionSpacing(.compact)
+        .deskScreen()
         .navigationTitle("Interview Prep").navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented:$showChatGPT) {
             NavigationStack {
                 Form {
-                    Section("Review the prompt") {
-                        TextEditor(text:$prompt).frame(minHeight:170)
+                    DeskSection("Review the prompt") {
+                        TextEditor(text:$prompt).inkWell(minHeight:170)
                         Button("Copy Prompt",systemImage:"doc.on.doc") {
                             UIPasteboard.general.setItems([["public.utf8-plain-text":prompt]],
                                 options:[.localOnly:true,.expirationDate:Date().addingTimeInterval(900)])
                         }
+                        .buttonStyle(DeskKeyStyle(kind:.ivory))
                         ShareLink("Share Prompt",item:prompt)
                         Link("Open ChatGPT",destination:URL(string:"https://chatgpt.com/")!)
                     }
-                    Section("Import your plan") {
+                    DeskSection("Import your plan") {
                         TextField("Paste the ChatGPT response",text:$pastedPlan,axis:.vertical).lineLimit(4...12)
-                        if let chatError { Text(chatError).foregroundStyle(.red) }
+                        if let chatError { InkError(chatError) }
                         Button("Save ChatGPT Plan") {
                             do {
                                 results = try model.importInterview(job,description:interviewDescription,text:pastedPlan)
                                 showChatGPT = false
                             } catch { chatError = error.localizedDescription }
-                        }.disabled(pastedPlan.trimmed.isEmpty)
+                        }
+                        .buttonStyle(DeskKeyStyle())
+                        .disabled(pastedPlan.trimmed.isEmpty)
                     }
                 }
+                .deskScreen()
                 .navigationTitle("Use ChatGPT").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Close") { showChatGPT = false } } }
             }

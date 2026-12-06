@@ -2,6 +2,8 @@ import SwiftUI
 
 @main
 struct OpenJobTrackerApp: App {
+    init() { Skeuo.installChrome() }
+
     var body: some Scene {
         WindowGroup { TrackerView() }
     }
@@ -332,7 +334,8 @@ struct TrackerView: View {
             NavigationStack { SettingsView(model:model) { tab = .found } }
                 .tabItem { Label("Settings",systemImage:"gearshape") }.tag(Tab.settings)
         }
-        .tint(.trackerAccent)
+        .tint(Skeuo.foil)
+        .preferredColorScheme(.light)
         .task(id: PollingKey(connected:model.connected,active:scenePhase == .active)) {
             guard scenePhase == .active else { return }
             await model.refresh()
@@ -347,6 +350,7 @@ struct TrackerView: View {
         )) {
             Button("OK",role:.cancel) { model.error = nil }
         } message: { Text(model.error ?? "") }
+        .tint(Skeuo.inkGreen)
     }
 
     private struct PollingKey: Equatable { let connected: Bool; let active: Bool }
@@ -357,26 +361,30 @@ struct JobRow: View {
     var status: String? = nil
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(job.title).font(.headline)
-            Text(job.company).font(.subheadline)
-            let arrangement = WorkArrangement.detect(job)
-            Text(job.place + (arrangement == .unknown ? "" : " · " + arrangement.label))
-                .font(.footnote).foregroundStyle(.secondary)
-            if VisaSupport.detect(job).status == .confirmed {
-                Label("Sponsorship offered",systemImage:"checkmark.shield")
-                    .font(.caption).foregroundStyle(Color.trackerAccent)
+        HStack(alignment:.top, spacing:12) {
+            Monogram(name:job.company)
+            VStack(alignment:.leading, spacing:4) {
+                Text(job.title)
+                    .font(Skeuo.typed(17, .headline))
+                    .foregroundStyle(Skeuo.ink)
+                Text(job.company).font(.subheadline.weight(.medium)).foregroundStyle(Skeuo.ink.opacity(0.85))
+                let arrangement = WorkArrangement.detect(job)
+                Text(job.place + (arrangement == .unknown ? "" : " · " + arrangement.label))
+                    .font(.footnote).foregroundStyle(Skeuo.inkSoft)
+                if VisaSupport.detect(job).status == .confirmed {
+                    Label("Sponsorship offered",systemImage:"checkmark.seal.fill")
+                        .font(.caption.weight(.semibold)).foregroundStyle(Skeuo.StampInk.green)
+                }
+                if let status {
+                    Stamp(status).padding(.top, 4)
+                }
             }
-            if let status {
-                Text(status).font(.caption.weight(.semibold))
-                    .foregroundStyle(Color.trackerAccent).padding(.horizontal, 9).padding(.vertical, 4)
-                    .background(Color.trackerAccent.opacity(0.12), in: Capsule())
-            }
+            .frame(maxWidth:.infinity, alignment:.leading)
         }
-        .padding(.vertical, 5)
+        .padding(.vertical, 6)
     }
 }
 
 extension Color {
-    static let trackerAccent = Color(red: 11.0/255, green: 105.0/255, blue: 90.0/255)
+    static let trackerAccent = Skeuo.inkGreen
 }
