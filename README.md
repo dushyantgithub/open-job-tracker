@@ -104,18 +104,26 @@ Mac off. A private iPhone workspace is separate from the desktop tracker.
 2. Edit the profile to choose countries, Indian cities, work arrangement and
    visa sponsorship. The work-from-home filter uses fully remote roles and
    visa-only searches require explicit support in the posting.
-   **Settings → Job Sources** offers automatic feeds for public Greenhouse,
-   Lever, Ashby and SmartRecruiters boards. It also links to the eight desktop
-   employer sites, Instahyre, Naukri, LinkedIn, Indeed, Wellfound, Cutshort and
-   other platforms. For sites without a public feed, open the site and use
-   **Save Job Link**. The app does not use private feeds or bypass site sign-ins.
+   **Find Jobs** checks your saved company boards, a rotating batch of live
+   Greenhouse, Lever, and Ashby feeds from the [Open ATS Feed directory](https://github.com/veresk06/open-ats-feed),
+   and matching [Himalayas](https://himalayas.app/api) remote listings. Each search
+   checks a bounded batch and the next search moves through the directory.
+   **Settings → Job Sources → Automatic Portal Search** accepts your own
+   [SerpApi key](https://serpapi.com/dashboard) to add Google Jobs and Indeed (US)
+   results. Each tap can use up to eight search requests from your provider plan.
+   The app sends role and location queries, keeps the key in this iPhone’s Keychain
+   for 30 days, and leaves your resume and email on the phone during discovery.
+   For restricted portals such as Instahyre, Naukri, and LinkedIn, use the site
+   and **Save Job Link**. Sign in on the site with your chosen Google account
+   where supported. The browser handles credentials and the portal controls
+   when its session expires.
 3. Choose **Apply** or **Apply All** to make phone drafts. Open the employer
    form and use **Autofill Draft**. The app uses your profile, saved answers
    and resume, then offers to send remaining resume questions to ChatGPT.
    It inserts returned answers when the reply cites your resume. AI-use
    questions, certifications and unsupported answers stay with you.
    Review the employer’s form, submit there, and record the confirmation.
-   **Review → Discarded Drafts** keeps a history of discarded drafts.
+   **Review → Discarded Drafts → Reapply** starts a fresh draft for an open posting.
 4. For a submitted job, **Prepare for a Job** makes an on-device practice guide.
    **Prepare with ChatGPT** opens a prompt you can review and copy into your
    ChatGPT app or browser. Paste ChatGPT’s JSON reply back into Job Tracker to

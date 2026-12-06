@@ -25,6 +25,7 @@ export function matchesIndiaCity(location: string | undefined, city = "all"): bo
   return indiaCities.some(option => option.value === city) && value.toLowerCase().split(/[^a-z]+/).includes(city.toLowerCase());
 }
 export const statuses = ["discovered", "shortlisted", "preparing", "ready_for_review", "applied", "blocked", "skipped", "rejected", "withdrawn"] as const;
+export const discardedDraftReason = "Owner discarded the prepared application without submitting.";
 export type JobStatus = typeof statuses[number];
 export interface Job {
   review?: ApplicationReview; jobDescription?: string; mobilePending?: boolean; userSubmittedAt?: string;

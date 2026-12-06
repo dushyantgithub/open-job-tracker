@@ -2,7 +2,7 @@ import { getRawDb } from "@/db";
 import { canonicalJobUrl, InputError, type Preferences } from "@/lib/onboarding-core";
 import { activeRequest, publicRequest, readSetting, type RequestRow, type ResumeData } from "@/lib/onboarding";
 import { readRun } from "@/lib/server";
-import { getJobRegion, type Job } from "@/lib/tracker";
+import { discardedDraftReason, getJobRegion, type Job } from "@/lib/tracker";
 
 interface JobRow { id: string; status: Job["status"]; data: string }
 
@@ -43,7 +43,7 @@ export async function mobileState() {
   const remaining = Math.max(0, Math.min(preferences?.batchLimit ?? 0, (preferences?.totalLimit ?? 0) - submitted.length));
   return {
     found, pending, submitted, run,
-    discarded: all.filter(job => job.status === "skipped" && job.reason === "Owner discarded the prepared application without submitting."),
+    discarded: all.filter(job => job.status === "skipped" && job.reason === discardedDraftReason),
     active: current ? publicRequest(current) : null,
     remaining,
     profile: { resumeName: profile?.name ?? null, roles: preferences?.selectedRoles ?? [], locations: preferences?.locations ?? [], sources: preferences?.searchPortals ?? [] },
@@ -66,8 +66,20 @@ export async function queueMobile(purpose: "discover" | "mobile_prepare", rawIds
   if (ids.length > state.remaining) throw new InputError(`You can prepare up to ${state.remaining} jobs within your current limits.`);
   const submittedPostings = new Set(state.submitted.map(posting).filter(Boolean));
   const blocked = state.pending.filter(job => job.mobilePending && job.status === "blocked" && !submittedPostings.has(posting(job)));
-  const candidates = [...state.found, ...blocked];
-  if (ids.some(id => !candidates.some(job => job.id === id))) throw new InputError("One or more jobs changed. Refresh your list and try again.");
+  const pendingPostings = new Set(state.pending.map(posting));
+  const discarded = state.discarded.filter(job => {
+    const url = posting(job);
+    return url && !submittedPostings.has(url) && !pendingPostings.has(url);
+  });
+  const candidates = new Map([...state.found, ...blocked, ...discarded].map(job => [job.id, job]));
+  const selectedPostings = new Set<string>();
+  for (const id of ids) {
+    const job = candidates.get(id);
+    if (!job) throw new InputError("One or more jobs changed. Refresh your list and try again.");
+    const url = posting(job);
+    if (url && selectedPostings.has(url)) throw new InputError("Select only one draft per posting.");
+    if (url) selectedPostings.add(url);
+  }
 
   const db = getRawDb();
   const id = crypto.randomUUID();
@@ -87,9 +99,12 @@ export async function queueMobile(purpose: "discover" | "mobile_prepare", rawIds
       AND NOT EXISTS (
         SELECT 1 FROM json_each(?) selected LEFT JOIN jobs ON jobs.id=selected.value
         WHERE jobs.id IS NULL OR json_extract(jobs.data,'$.appliedAt') IS NOT NULL
-        OR (jobs.status NOT IN ('discovered','shortlisted') AND NOT (jobs.status='blocked' AND COALESCE(json_extract(jobs.data,'$.mobilePending'),0)=1))
-      ) RETURNING *`).bind(id, count, now, message, run.target, state.submitted.length, purpose, JSON.stringify(ids), ids.length, ids.length, ids.length, JSON.stringify(ids)),
-    db.prepare(`UPDATE jobs SET status='preparing', data=json_set(json_remove(data,'$.reason','$.review'),'$.status','preparing','$.mobilePending',json('true')),updated_at=?
+        OR NOT (jobs.status IN ('discovered','shortlisted')
+          OR (jobs.status='blocked' AND COALESCE(json_extract(jobs.data,'$.mobilePending'),0)=1)
+          OR (jobs.status='skipped' AND COALESCE(json_extract(jobs.data,'$.reason'),'')=?
+            AND NOT EXISTS (SELECT 1 FROM submission_keys WHERE canonical_url=json_extract(jobs.data,'$.reviewPostingKey'))))
+      ) RETURNING *`).bind(id, count, now, message, run.target, state.submitted.length, purpose, JSON.stringify(ids), ids.length, ids.length, ids.length, JSON.stringify(ids), discardedDraftReason),
+    db.prepare(`UPDATE jobs SET status='preparing', data=json_set(json_remove(data,'$.reason','$.review','$.reviewPostingKey'),'$.status','preparing','$.mobilePending',json('true')),updated_at=?
       WHERE id IN (SELECT value FROM json_each(?)) AND EXISTS(SELECT 1 FROM requests WHERE id=?)`).bind(now, JSON.stringify(ids), id),
     db.prepare(`INSERT INTO settings(id,data) SELECT 'schedule',? WHERE EXISTS(SELECT 1 FROM requests WHERE id=?)
       ON CONFLICT(id) DO UPDATE SET data=excluded.data`).bind(JSON.stringify({ enabled: true, paused: false, nextRunAt: null }), id),

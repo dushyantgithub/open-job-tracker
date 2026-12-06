@@ -1,6 +1,38 @@
 import XCTest
 
 final class TrackerFlowTests: XCTestCase {
+    func testCountryAndCityFiltersCanBeToggledAndCleared() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        app.tabBars.buttons["Found Jobs"].tap()
+        let filters = app.buttons["Filters"]
+        XCTAssertTrue(filters.waitForExistence(timeout: 8))
+        filters.tap()
+
+        for (title, link, location) in [("Countries", "Countries", "India"),
+                                        ("Indian Cities", "Indian cities", "Ahmedabad")] {
+            app.staticTexts[link].tap()
+            let toggle = app.switches[location].firstMatch
+            XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+            let control = toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5))
+            control.tap()
+            XCTAssertEqual(toggle.value as? String, "1")
+            control.tap()
+            XCTAssertEqual(toggle.value as? String, "0")
+            control.tap()
+            app.navigationBars[title].buttons["Filters"].tap()
+            app.staticTexts[link].tap()
+            XCTAssertEqual(toggle.value as? String, "1")
+            app.buttons["Clear"].tap()
+            XCTAssertEqual(toggle.value as? String, "0")
+            app.navigationBars[title].buttons["Filters"].tap()
+        }
+
+        app.buttons["Done"].tap()
+        XCTAssertTrue(filters.waitForExistence(timeout: 5))
+    }
+
     func testIPhoneResumePickerOpensWithoutConnectingToMac() {
         let app = XCUIApplication()
         app.launch()

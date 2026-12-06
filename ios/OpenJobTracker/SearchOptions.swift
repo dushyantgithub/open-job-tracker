@@ -80,6 +80,9 @@ struct SearchOptions: Codable, Equatable {
         if let arrangement, WorkArrangement.detect(job) != arrangement { return false }
         if let sponsorship, VisaSupport.detect(job).status != sponsorship { return false }
         if countries.isEmpty && indiaCities.isEmpty { return true }
+        if job.worldwideRemote == true {
+            return indiaCities.isEmpty || countries.contains { $0 != "IN" }
+        }
         let listed = SearchGeography.countries(for:job)
         var requested = countries
         if requested.isEmpty && !indiaCities.isEmpty { requested.insert("IN") }
@@ -138,6 +141,22 @@ enum SearchGeography {
     private static let countriesByName = Dictionary(isoCodes.compactMap { code in
         english.localizedString(forRegionCode:code).map { ($0.lowercased(),code) }
     },uniquingKeysWith:{ first,_ in first })
+    private static let countryPatterns = countryAliases.mapValues(placePattern)
+    private static let cityPatterns = cityAliases.mapValues(placePattern)
+    private static let europeanUnionPattern = placePattern(["European Union"])
+    private static let locationJoiner = try! NSRegularExpression(pattern:#"\s+(?:or|and)\s+"#,options:.caseInsensitive)
+
+    private static func placePattern(_ names: [String]) -> NSRegularExpression {
+        let alternatives = names.map(NSRegularExpression.escapedPattern(for:)).joined(separator:"|")
+        return try! NSRegularExpression(pattern:#"(?<![\p{L}\p{N}])(?:"# + alternatives + #")(?![\p{L}\p{N}])"#,
+                                        options:.caseInsensitive)
+    }
+
+    private static func matchingPlaces(_ patterns: [String:NSRegularExpression], in location: String, range: NSRange) -> Set<String> {
+        Set(patterns.compactMap { code,pattern in
+            pattern.firstMatch(in:location,range:range) == nil ? nil : code
+        })
+    }
 
     static func label(_ code: String) -> String {
         if code == "EU" { return "European Union" }
@@ -154,21 +173,23 @@ enum SearchGeography {
             return countriesByName[value.lowercased()]
         }
         let location = job.place
-        let chunks = location.replacingOccurrences(of:#"\s+(?:or|and)\s+"#,with:",",options:[.regularExpression,.caseInsensitive])
+        let range = NSRange(location.startIndex...,in:location)
+        let chunks = locationJoiner.stringByReplacingMatches(in:location,range:range,withTemplate:",")
             .components(separatedBy:CharacterSet(charactersIn:",()/;·")).map { $0.trimmed.lowercased() }
         let aliases = ["us":"US","u.s.":"US","usa":"US","uk":"GB","u.k.":"GB","uae":"AE"]
         let named = Set(chunks.compactMap { aliases[$0] ?? countriesByName[$0] }).union(structured)
         if !named.isEmpty { return named }
-        var mapped = Set(countryAliases.filter { _,names in names.contains { location.containsPlace($0) } }.map(\.key))
+        var mapped = matchingPlaces(countryPatterns,in:location,range:range)
         if !indianCities(for:job).isEmpty { mapped.insert("IN") }
         // Some desktop rows retain only the regional grouping.
-        if job.region == "EU" || location.containsPlace("European Union") { mapped.insert("EU") }
+        if job.region == "EU" || europeanUnionPattern.firstMatch(in:location,range:range) != nil { mapped.insert("EU") }
         return mapped
     }
 
     static func indianCities(for job: Job) -> Set<String> {
         var explicit = Set((job.indiaCities ?? []).filter { cityAliases[$0] != nil })
-        explicit.formUnion(cityAliases.filter { _,aliases in aliases.contains { job.place.containsPlace($0) } }.map(\.key))
+        let location = job.place
+        explicit.formUnion(matchingPlaces(cityPatterns,in:location,range:NSRange(location.startIndex...,in:location)))
         return explicit
     }
 }
@@ -176,9 +197,5 @@ enum SearchGeography {
 private extension String {
     func containsPattern(_ pattern: String) -> Bool {
         range(of:pattern,options:[.regularExpression,.caseInsensitive]) != nil
-    }
-
-    func containsPlace(_ place: String) -> Bool {
-        containsPattern("(?<![\\p{L}\\p{N}])" + NSRegularExpression.escapedPattern(for:place) + "(?![\\p{L}\\p{N}])")
     }
 }

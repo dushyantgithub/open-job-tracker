@@ -105,14 +105,18 @@ struct PhoneWorkspace: Codable {
     var boards = EmployerBoard.defaults
     var disabledSources: Set<String>?
     var sourceCatalogVersion: Int? = 2
+    var discoveryPage: Int?
+    var portalSearchCursors: [String:String]?
     var jobs: [Job] = []
     var interviews: [String: InterviewPlan] = [:]
     var lastMessage = ""
 
     var enabledBoards: [EmployerBoard] { boards.filter { !(disabledSources ?? []).contains($0.id) } }
 
+    var found: [Job] { jobs.filter { $0.status == "discovered" && $0.postingIsOpen } }
     var queued: [Job] { jobs.filter { ["preparing","ready_for_review"].contains($0.status) } }
     var submitted: [Job] { jobs.filter { parseDate($0.appliedAt ?? "") != nil && !($0.confirmation ?? "").trimmed.isEmpty } }
+    private var discarded: [Job] { jobs.filter { $0.status == "skipped" && $0.queuedAt != nil } }
     var balance: Int { max(0, min(profile.batchLimit, profile.totalLimit - submitted.count - queued.count)) }
 
     func state(ready: Set<String> = []) -> TrackerState {
@@ -121,10 +125,10 @@ struct PhoneWorkspace: Codable {
             job.status = ready.contains(job.id) ? "ready_for_review" : "preparing"
             return job
         }
-        return TrackerState(version:1,found:jobs.filter { $0.status == "discovered" },pending:pending,submitted:submitted,
+        return TrackerState(version:1,found:found,pending:pending,submitted:submitted,
             remaining:balance,active:nil,run:.init(status:"idle",message:lastMessage),
             profile:.init(resumeName:resume?.filename,roles:profile.targetRoles,locations:profile.targetLocations,sources:enabledBoards.map(\.company)),
-            discarded:jobs.filter { $0.status == "skipped" && $0.queuedAt != nil })
+            discarded:discarded)
     }
 
     mutating func updateCatalog() {
@@ -144,13 +148,22 @@ struct PhoneWorkspace: Codable {
         guard !requested.isEmpty, requested.count == ids.count else { throw TrackerError.message("Select distinct jobs.") }
         if requested.isSubset(of:Set(queued.map(\.id))) { return }
         guard requested.count <= balance else { throw TrackerError.message("Your current limit is \(balance) additional drafts.") }
-        guard requested.isSubset(of:Set(jobs.filter { $0.status == "discovered" }.map(\.id))) else {
+        let candidates = (found + discarded).filter { requested.contains($0.id) && $0.postingIsOpen }
+        guard candidates.count == requested.count, candidates.allSatisfy({ $0.appliedAt == nil && $0.confirmation == nil }) else {
             throw TrackerError.message("One or more jobs already moved or changed.")
+        }
+        var postingKeys = Set((submitted + queued).compactMap(\.jobUrl).map(canonicalPosting))
+        for url in candidates.compactMap(\.jobUrl) {
+            guard postingKeys.insert(canonicalPosting(url)).inserted else {
+                throw TrackerError.message("This posting already has a draft or recorded submission.")
+            }
         }
         let now = Date()
         for index in jobs.indices where requested.contains(jobs[index].id) {
             jobs[index].status = "preparing"
             jobs[index].queuedAt = now
+            jobs[index].reason = nil
+            jobs[index].review = nil
         }
     }
 
@@ -180,7 +193,7 @@ struct PhoneWorkspace: Codable {
     }
 
     mutating func merge(_ results: [Job], searched: Set<String>) {
-        let retained = jobs.filter { $0.status != "discovered" || !searched.contains($0.sourceID ?? "") }
+        let retained = jobs.filter { $0.status != "discovered" || ($0.postingIsOpen && !searched.contains($0.sourceID ?? "")) }
         var ids = Set(retained.map(\.id))
         var urls = Set(retained.compactMap(\.jobUrl).map(canonicalPosting))
         let new = results.filter { job in

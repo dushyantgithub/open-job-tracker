@@ -35,7 +35,7 @@ struct EmployerBoard: Codable, Identifiable, Hashable {
         guard let url = URL(string:address.trimmed), url.scheme == "https",
               url.user == nil, url.password == nil, url.port == nil,
               let host = url.host?.lowercased(), let slug = url.pathComponents.dropFirst().first,
-              slug.range(of:"^[A-Za-z0-9_-]{1,100}$",options:.regularExpression) != nil else {
+              Self.validSlug(slug) else {
             throw TrackerError.message("Paste a public Greenhouse, Lever, Ashby, or SmartRecruiters board URL.")
         }
         switch host {
@@ -56,6 +56,12 @@ struct EmployerBoard: Codable, Identifiable, Hashable {
         }
         self.slug = slug
         self.company = company.trimmed.isEmpty ? slug : String(company.trimmed.prefix(100))
+    }
+
+    private static let invalidSlugCharacters = CharacterSet(charactersIn:"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-").inverted
+
+    static func validSlug(_ slug: String) -> Bool {
+        (1...100).contains(slug.count) && slug.rangeOfCharacter(from:invalidSlugCharacters) == nil
     }
 
     var feed: URL {
@@ -91,6 +97,53 @@ struct EmployerBoard: Codable, Identifiable, Hashable {
     }
 }
 
+struct PublicBoardDirectory: Decodable {
+    private struct Provider: Decodable {
+        struct Board: Decodable {
+            let slug: String
+            let openings: Int
+
+            init(from decoder: Decoder) throws {
+                var values = try decoder.unkeyedContainer()
+                slug = try values.decode(String.self)
+                openings = try values.decode(Int.self)
+            }
+        }
+
+        let live: [Board]
+    }
+
+    private let providers: [String:Provider]
+    private static let url = URL(string:"https://raw.githubusercontent.com/veresk06/open-ats-feed/main/actor/data/companies.json")!
+
+    static func load() async throws -> Self {
+        var request = URLRequest(url:url,timeoutInterval:10)
+        request.setValue("OpenJobTracker/1.2",forHTTPHeaderField:"User-Agent")
+        let (data,response) = try await URLSession.shared.data(for:request)
+        guard let response = response as? HTTPURLResponse, response.statusCode == 200,
+              response.url == url, data.count <= 2_000_000 else { throw URLError(.badServerResponse) }
+        return try JSONDecoder().decode(Self.self,from:data)
+    }
+
+    func boards(page: Int, excluding: Set<String>) -> [EmployerBoard] {
+        let providers: [(EmployerBoard.Portal,Int)] = [(.greenhouse,12),(.ashby,12),(.lever,6)]
+        return providers.flatMap { portal,limit -> [EmployerBoard] in
+            let rows = self.providers[portal.rawValue.lowercased()]?.live ?? []
+            var seen = excluding
+            let available = rows.compactMap { row -> EmployerBoard? in
+                guard row.openings > 0, EmployerBoard.validSlug(row.slug) else { return nil }
+                let company = row.slug.replacingOccurrences(of:"-",with:" ").replacingOccurrences(of:"_",with:" ")
+                let board = EmployerBoard(company:company,portal:portal,slug:row.slug,europe:false)
+                return seen.insert(board.id).inserted ? board : nil
+            }
+            let pageCount = (available.count + limit - 1) / limit
+            guard pageCount > 0 else { return [] }
+            let start = (max(0,page) % pageCount) * limit
+            return Array(available.dropFirst(start).prefix(limit))
+        }
+    }
+}
+
 struct BoardSearch {
     struct Results {
         let jobs: [Job]
@@ -107,6 +160,7 @@ struct BoardSearch {
             let absolute_url: URL
             let content: String?
             let location: Location?
+            let company_name: String?
         }
     }
 
@@ -185,70 +239,78 @@ struct BoardSearch {
 
     static func search(profile: PhoneProfile, resume: PhoneResume, boards: [EmployerBoard]) async -> Results {
         let roles = profile.targetRoles.map { (name:$0, words:roleWords($0)) }
+        let matchRole: @Sendable (String) -> (name:String,score:Int)? = { title in
+            let titleWords = Set(roleWords(title))
+            return roles.compactMap { role -> (name:String,score:Int)? in
+                let exact = title.localizedCaseInsensitiveContains(role.name)
+                let overlap = titleWords.intersection(role.words).count
+                guard exact || overlap >= min(max(2,role.words.count - 1),role.words.count), overlap > 0 else { return nil }
+                return (role.name,overlap * 5 + (exact ? 15 : 0))
+            }.max(by:{ $0.score < $1.score })
+        }
         let locations = profile.targetLocations
         let terms = resume.suggestedRoles.flatMap(roleWords)
-        return await withTaskGroup(of: (EmployerBoard,[Job]?).self) { group in
-            for board in boards {
-                group.addTask {
-                    do { return (board,try await fetch(board)) }
-                    catch { return (board,nil) }
-                }
+        let matchingTitle: @Sendable (String) -> Bool = { matchRole($0) != nil }
+        let feeds = await withTaskGroup(of: [(EmployerBoard,[Job]?)].self) { group in
+            let lever = boards.filter { $0.portal == .lever }
+            let remaining = boards.filter { $0.portal != .lever }
+            if !lever.isEmpty { group.addTask { await fetchBoards(lever,matchingTitle:matchingTitle,paceRequests:true) } }
+            for worker in 0..<min(4,remaining.count) {
+                let slice = stride(from:worker,to:remaining.count,by:4).map { remaining[$0] }
+                group.addTask { await fetchBoards(slice,matchingTitle:matchingTitle) }
             }
-            var found: [(job:Job,score:Int)] = []
-            var searched: Set<String> = []
-            var failures: [String] = []
-            for await (board,jobs) in group {
-                guard let jobs else { failures.append(board.company); continue }
-                searched.insert(board.id)
-                for var job in jobs {
-                    let titleWords = Set(roleWords(job.title))
-                    let area = (job.place + " " + (job.workMode ?? ""))
-                    if !locations.isEmpty && !locations.contains(where: { area.localizedCaseInsensitiveContains($0) }) { continue }
-                    guard let match = roles.compactMap({ role -> (name:String,score:Int)? in
-                        let exact = job.title.localizedCaseInsensitiveContains(role.name)
-                        let overlap = titleWords.intersection(role.words).count
-                        guard exact || overlap >= min(max(2,role.words.count - 1),role.words.count), overlap > 0 else { return nil }
-                        return (role.name,overlap * 5 + (exact ? 15 : 0))
-                    }).max(by:{ $0.score < $1.score }) else { continue }
-                    if var options = profile.searchOptions {
-                        // The public SmartRecruiters list does not include the description.
-                        if job.discoverySource == EmployerBoard.Portal.smartRecruiters.rawValue { options.sponsorship = nil }
-                        if !options.includes(job) { continue }
-                    }
-                    let relevant = Array(Set(terms).intersection(roleWords(job.jobDescription ?? "")).sorted().prefix(5))
-                    job.fitSummary = relevant.isEmpty ? "Matches your target role: \(match.name)." :
-                        "Matches your target role: \(match.name). Related resume terms: \(relevant.joined(separator:", "))."
-                    found.append((job,match.score + relevant.count))
-                }
-            }
-            let ranked = found.sorted { $0.score == $1.score ? $0.job.id < $1.job.id : $0.score > $1.score }
-            let candidates = ranked.map(\.job)
-            let shortlist = candidates.filter { $0.discoverySource == EmployerBoard.Portal.smartRecruiters.rawValue }.prefix(12)
-            let enriched = await withTaskGroup(of: Job.self) { details in
-                var jobs = shortlist.makeIterator()
-                for _ in 0..<4 {
-                    guard let job = jobs.next() else { break }
-                    details.addTask { await enrichSmartRecruiters(job) }
-                }
-                var completed: [String:Job] = [:]
-                for await result in details {
-                    completed[result.id] = result
-                    if let job = jobs.next() { details.addTask { await enrichSmartRecruiters(job) } }
-                }
-                return completed
-            }
-            let final = candidates.lazy.map { enriched[$0.id] ?? $0 }
-                .filter { profile.searchOptions?.includes($0) ?? true }
-                .prefix(120)
-                .map { job in
-                    var saved = job
-                    let policy = VisaSupport.detect(job)
-                    saved.visaSupport = policy.status.rawValue
-                    saved.visaEvidence = policy.evidence
-                    return saved
-                }
-            return Results(jobs:Array(final),searched:searched,unavailable:failures.sorted())
+            var feeds: [(EmployerBoard,[Job]?)] = []
+            for await batch in group { feeds.append(contentsOf:batch) }
+            return feeds
         }
+        var found: [(job:Job,score:Int)] = []
+        var searched: Set<String> = []
+        var failures: [String] = []
+        for (board,jobs) in feeds {
+            guard let jobs else { failures.append(board.company); continue }
+            searched.insert(board.id)
+            for var job in jobs {
+                let area = (job.place + " " + (job.workMode ?? ""))
+                if !locations.isEmpty && !locations.contains(where: { area.localizedCaseInsensitiveContains($0) }) { continue }
+                guard let match = matchRole(job.title) else { continue }
+                if var options = profile.searchOptions {
+                    // The public SmartRecruiters list does not include the description.
+                    if job.discoverySource == EmployerBoard.Portal.smartRecruiters.rawValue { options.sponsorship = nil }
+                    if !options.includes(job) { continue }
+                }
+                let relevant = Array(Set(terms).intersection(roleWords(job.jobDescription ?? "")).sorted().prefix(5))
+                job.fitSummary = relevant.isEmpty ? "Matches your target role: \(match.name)." :
+                    "Matches your target role: \(match.name). Related resume terms: \(relevant.joined(separator:", "))."
+                found.append((job,match.score + relevant.count))
+            }
+        }
+        let ranked = found.sorted { $0.score == $1.score ? $0.job.id < $1.job.id : $0.score > $1.score }
+        let candidates = ranked.map(\.job)
+        let shortlist = candidates.filter { $0.discoverySource == EmployerBoard.Portal.smartRecruiters.rawValue }.prefix(12)
+        let enriched = await withTaskGroup(of: Job.self) { details in
+            var jobs = shortlist.makeIterator()
+            for _ in 0..<4 {
+                guard let job = jobs.next() else { break }
+                details.addTask { await enrichSmartRecruiters(job) }
+            }
+            var completed: [String:Job] = [:]
+            for await result in details {
+                completed[result.id] = result
+                if let job = jobs.next() { details.addTask { await enrichSmartRecruiters(job) } }
+            }
+            return completed
+        }
+        let final = candidates.lazy.map { enriched[$0.id] ?? $0 }
+            .filter { profile.searchOptions?.includes($0) ?? true }
+            .prefix(120)
+            .map { job in
+                var saved = job
+                let policy = VisaSupport.detect(job)
+                saved.visaSupport = policy.status.rawValue
+                saved.visaEvidence = policy.evidence
+                return saved
+            }
+        return Results(jobs:Array(final),searched:searched,unavailable:failures.sorted())
     }
 
     static func enrichSmartRecruiters(_ job: Job) async -> Job {
@@ -282,13 +344,27 @@ struct BoardSearch {
         } catch { return job }
     }
 
-    private static func fetch(_ board: EmployerBoard) async throws -> [Job] {
+    private static func fetchBoards(_ boards: [EmployerBoard], matchingTitle: (String) -> Bool,
+                                    paceRequests: Bool = false) async -> [(EmployerBoard,[Job]?)] {
+        var results: [(EmployerBoard,[Job]?)] = []
+        for (index,board) in boards.enumerated() {
+            if paceRequests && index > 0 {
+                do { try await Task.sleep(for:.seconds(1)) }
+                catch { break }
+            }
+            results.append((board,try? await fetch(board,matchingTitle:matchingTitle)))
+        }
+        return results
+    }
+
+    private static func fetch(_ board: EmployerBoard, matchingTitle: (String) -> Bool) async throws -> [Job] {
         var request = URLRequest(url:board.feed)
         request.setValue("application/json",forHTTPHeaderField:"Accept")
+        request.setValue("OpenJobTracker/1.2",forHTTPHeaderField:"User-Agent")
         let (data,response) = try await session.data(for:request)
         guard let http = response as? HTTPURLResponse, http.statusCode == 200, data.count <= 32_000_000,
               http.url?.host == board.feed.host else { throw URLError(.badServerResponse) }
-        var jobs = try decode(data, board:board)
+        var jobs = try decode(data,board:board,matchingTitle:matchingTitle)
         if board.portal == .smartRecruiters {
             let page = try JSONDecoder().decode(SmartRecruiters.self,from:data)
             // Limit discovery to three public result pages per request.
@@ -298,26 +374,26 @@ struct BoardSearch {
                 let (extra,metadata) = try await session.data(from:next.url!)
                 guard let result = metadata as? HTTPURLResponse, result.statusCode == 200,
                       result.url?.host == board.feed.host, extra.count <= 32_000_000 else { break }
-                jobs.append(contentsOf:try decode(extra,board:board))
+                jobs.append(contentsOf:try decode(extra,board:board,matchingTitle:matchingTitle))
             }
         }
         return jobs
     }
 
-    static func decode(_ data: Data, board: EmployerBoard) throws -> [Job] {
+    static func decode(_ data: Data, board: EmployerBoard, matchingTitle: (String) -> Bool = { _ in true }) throws -> [Job] {
         let decoder = JSONDecoder()
         let source = board.portal.rawValue
         switch board.portal {
         case .greenhouse:
             return try decoder.decode(Greenhouse.self,from:data).jobs.compactMap { post in
-                guard let url = board.posting(post.absolute_url) else { return nil }
-                return Job(id:"\(board.id):\(post.id)",title:post.title,company:board.company,jobUrl:url,
+                guard matchingTitle(post.title), let url = board.posting(post.absolute_url) else { return nil }
+                return Job(id:"\(board.id):\(post.id)",title:post.title,company:post.company_name ?? board.company,jobUrl:url,
                            jobDescription:plainPosting(post.content ?? ""),location:post.location?.name,
                            discoverySource:source,applicationURL:url,sourceID:board.id)
             }
         case .lever:
             return try decoder.decode([Lever].self,from:data).compactMap { post in
-                guard let url = board.posting(post.hostedUrl) else { return nil }
+                guard matchingTitle(post.text), let url = board.posting(post.hostedUrl) else { return nil }
                 let apply = post.applyUrl.flatMap(board.posting)
                 guard apply == nil || apply?.deletingLastPathComponent().path == url.path else { return nil }
                 let sections = (post.lists ?? []).map { "\($0.text)\n\(plainPosting($0.content))" }
@@ -329,7 +405,7 @@ struct BoardSearch {
             }
         case .ashby:
             return try decoder.decode(Ashby.self,from:data).jobs.compactMap { post in
-                guard post.isListed != false, let url = board.posting(post.jobUrl) else { return nil }
+                guard matchingTitle(post.title), post.isListed != false, let url = board.posting(post.jobUrl) else { return nil }
                 let application = post.applyUrl.flatMap(board.posting).flatMap { $0.deletingLastPathComponent().path == url.path ? $0 : nil }
                 let place = ([post.location].compactMap { $0 } + (post.secondaryLocations ?? []).compactMap(\.location)).joined(separator:", ")
                 return Job(id:"\(board.id):\(post.id ?? url.lastPathComponent)",title:post.title,company:board.company,jobUrl:url,
@@ -339,7 +415,8 @@ struct BoardSearch {
             }
         case .smartRecruiters:
             return try decoder.decode(SmartRecruiters.self,from:data).content.compactMap { post in
-                guard let raw = URL(string:"https://jobs.smartrecruiters.com/\(board.slug)/\(post.id)"), let url = board.posting(raw) else { return nil }
+                guard matchingTitle(post.name), let raw = URL(string:"https://jobs.smartrecruiters.com/\(board.slug)/\(post.id)"),
+                      let url = board.posting(raw) else { return nil }
                 let place = post.location
                 let location = place?.fullLocation ?? [place?.city,place?.region,place?.country].compactMap { $0 }.joined(separator:", ")
                 let mode = place?.hybrid == true ? "Hybrid" : (place?.remote == true ? "Remote" : nil)
@@ -355,7 +432,7 @@ struct BoardSearch {
     }
 }
 
-private func plainPosting(_ source: String) -> String {
+func plainPosting(_ source: String) -> String {
     var text = source
     for (encoded, decoded) in [("&amp;","&"),("&lt;","<"),("&gt;",">"),("&nbsp;"," "),("&quot;","\""),("&#39;","'"),("&rsquo;","’")] {
         text = text.replacingOccurrences(of:encoded,with:decoded)

@@ -3,7 +3,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import { userInfo } from 'node:os';
 import { pathToFileURL } from 'node:url';
-import { generateInterview } from './mobile-interview.mjs';
+import { generateInterview, InterviewSetupError } from './mobile-interview.mjs';
 
 const digest = value => createHash('sha256').update(value).digest();
 const tokenFormat = /^[a-f0-9]{64}$/;
@@ -92,7 +92,10 @@ export function mobileBridge({ token, tracker, generate = generateInterview }) {
           return respond(response, 200, result);
         } catch (error) {
           if (error instanceof RequestError) throw error;
-          throw new RequestError(502, error.name === 'AbortError' ? 'Codex timed out. Try again.' : error instanceof SyntaxError || error.name === 'ZodError' ? 'Codex returned an invalid plan. Try again.' : error.message);
+          if (error instanceof InterviewSetupError) throw new RequestError(502, error.message);
+          if (signal.aborted) throw new RequestError(502, 'Codex timed out. Try again.');
+          if (error instanceof SyntaxError || error?.name === 'ZodError') throw new RequestError(502, 'Codex returned an invalid plan. Try again.');
+          throw new RequestError(502, 'Codex could not finish the plan. Check your sign-in and usage allowance.');
         } finally { preparing = false; }
       }
       throw new RequestError(404, 'Unknown mobile action.');

@@ -97,8 +97,12 @@ struct Job: Codable, Identifiable {
     var applicationURL: URL?
     var sourceID: String?
     var queuedAt: Date?
+    var postingExpiresAt: Date?
+    var worldwideRemote: Bool?
+    var browserApplication: Bool?
 
     var place: String { location ?? country ?? "Location unspecified" }
+    var postingIsOpen: Bool { postingExpiresAt.map { $0 > .now } ?? true }
 }
 
 struct Review: Codable {

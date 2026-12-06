@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { keyringAuth } from './worker-core.mjs';
 
 const exec = promisify(execFile);
+export class InterviewSetupError extends Error {}
 const content = z.string().trim().min(1).max(2500);
 const interview = z.object({
   questions: z.array(z.object({ question: content, sampleAnswer: content, resumeEvidence: z.string().max(600) }).strict()).min(4).max(10),
@@ -43,8 +44,8 @@ export async function generateInterview(context, signal) {
   const env = environment();
   let login;
   try { login = await exec(binary, [...keyringAuth, 'login', 'status'], { env, timeout: 15000, signal }); }
-  catch { throw Error('Sign in to the official Codex CLI with ChatGPT using the Keychain setup in the README.'); }
-  if (!/Logged in using ChatGPT/i.test(login.stdout + login.stderr)) throw Error('The bridge requires a personal ChatGPT Codex login in Keychain.');
+  catch { throw new InterviewSetupError('Sign in to the official Codex CLI with ChatGPT using the Keychain setup in the README.'); }
+  if (!/Logged in using ChatGPT/i.test(login.stdout + login.stderr)) throw new InterviewSetupError('The bridge requires a personal ChatGPT Codex login in Keychain.');
   const directory = await mkdtemp(join(tmpdir(), 'job-tracker-interview-'));
   const schemaPath = join(directory, 'schema.json');
   const resultPath = join(directory, 'result.json');

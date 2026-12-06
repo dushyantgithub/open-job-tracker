@@ -62,6 +62,35 @@ final class PhoneWorkspaceTests: XCTestCase {
         XCTAssertEqual(restored.resume?.bytes,phone.resume?.bytes)
     }
 
+    func testReapplyDiscardedDraftPreservesPostingAndPreventsDuplicateSubmission() throws {
+        var phone = PhoneWorkspace()
+        phone.resume = try PhoneResume.parse(filename:"resume.txt",bytes:Data(resumeText.utf8))
+        phone.profile.roles = "Backend Engineer"
+        let job = Job(id:"original",title:"API Engineer",company:"Fixture",jobUrl:URL(string:"https://job-boards.greenhouse.io/example/jobs/41"))
+        phone.jobs = [job]
+        try phone.queue([job.id])
+        try phone.discard(job.id)
+        XCTAssertEqual(phone.state().discarded?.map(\.id),[job.id])
+        XCTAssertEqual(phone.balance,phone.profile.batchLimit)
+
+        try phone.queue([job.id])
+        try phone.queue([job.id])
+        XCTAssertTrue(phone.state().discarded?.isEmpty == true)
+        let pending = try XCTUnwrap(phone.state().pending.first)
+        XCTAssertEqual(pending.status,"preparing")
+        XCTAssertEqual(pending.jobUrl,job.jobUrl)
+        XCTAssertNil(pending.reason)
+        XCTAssertTrue(phone.submitted.isEmpty)
+        try phone.record(job.id,receipt:"Synthetic confirmation",at:Date(),attested:true)
+        XCTAssertThrowsError(try phone.queue([job.id]))
+
+        phone.jobs.append(Job(id:"alias",title:"API Engineer",company:"Fixture",status:"skipped",
+                              jobUrl:URL(string:"https://boards.greenhouse.io/example/jobs/41?utm_source=fixture"),
+                              queuedAt:Date()))
+        XCTAssertThrowsError(try phone.queue(["alias"]))
+        XCTAssertEqual(phone.submitted.count,1)
+    }
+
     func testChatGPTHandoffValidatesResumeQuotes() throws {
         let job = Job(id:"a",title:"Backend Engineer",company:"Fixture")
         let description = "Design resilient APIs using PostgreSQL. Implement robust data ingestion and manage operational tradeoffs."
@@ -97,6 +126,48 @@ final class PhoneWorkspaceTests: XCTestCase {
         let sensing = Job(id:"sensor",title:"Remote Sensing Engineer",company:"Fixture",location:"London")
         XCTAssertEqual(WorkArrangement.detect(sensing),.unknown)
         XCTAssertTrue(SearchOptions(countries:["GB"]).includes(sensing))
+    }
+
+    func testPublicDirectoryRotatesBoardsAndSkipsSavedOrInvalidEntries() throws {
+        let rows = (0..<15).map { #"["employer\#($0)",10]"# }.joined(separator:",")
+        let json = #"{"providers":{"greenhouse":{"live":[\#(rows),["../unexpected",10]]},"ashby":{"live":[["another-company",4]]}}}"#
+        let directory = try JSONDecoder().decode(PublicBoardDirectory.self,from:Data(json.utf8))
+        let excluded: Set<String> = ["Greenhouse:employer0"]
+        let first = directory.boards(page:0,excluding:excluded)
+        let second = directory.boards(page:1,excluding:excluded)
+        XCTAssertEqual(first.filter { $0.portal == .greenhouse }.count,12)
+        XCTAssertEqual(second.map(\.id),["Greenhouse:employer13","Greenhouse:employer14","Ashby:another-company"])
+        XCTAssertFalse(first.contains { excluded.contains($0.id) || $0.slug.contains("/") })
+    }
+
+    func testPortalSearchPreservesPostingLinksAndExpiresRemoteListings() throws {
+        let google = """
+        {"jobs_results":[
+          {"title":"Backend Engineer","company_name":"Fixture","location":"Bengaluru, India",
+           "apply_options":[{"link":"https://www.indeed.com/viewjob?jk=fixture"},{"link":"https://jobs.lever.co/fixture/123/apply"}]},
+          {"title":"API Engineer","company_name":"Another Fixture","link":"https://www.indeed.com/viewjob?jk=fixture"},
+          {"title":"Invalid","company_name":"Fixture","link":"http://example.invalid/job"}
+        ],"serpapi_pagination":{"next_page_token":"next-fixture"}}
+        """
+        let indexed = try PortalSearch.decode(Data(google.utf8),source:.google)
+        XCTAssertEqual(indexed.jobs.count,2)
+        XCTAssertEqual(indexed.jobs[0].jobUrl?.absoluteString,"https://jobs.lever.co/fixture/123")
+        XCTAssertEqual(indexed.jobs[0].applicationURL?.absoluteString,"https://jobs.lever.co/fixture/123/apply")
+        XCTAssertEqual(indexed.jobs[0].browserApplication,false)
+        XCTAssertEqual(indexed.jobs[1].browserApplication,true)
+        XCTAssertEqual(indexed.next,"next-fixture")
+
+        let remote = """
+        {"jobs":[{"title":"API Engineer","companyName":"Fixture","locationRestrictions":["India"],"timezoneRestrictions":[],
+                  "expiryDate":2000,"guid":"https://himalayas.app/companies/fixture/jobs/api",
+                  "applicationLink":"https://himalayas.app/companies/fixture/jobs/api?utm_source=api"}]}
+        """
+        let listing = try PortalSearch.decode(Data(remote.utf8),source:.himalayas,now:Date(timeIntervalSince1970:1000))
+        let job = try XCTUnwrap(listing.jobs.first)
+        XCTAssertEqual(job.applicationURL?.query,"utm_source=api")
+        XCTAssertEqual(listing.next,"2")
+        XCTAssertTrue(SearchOptions(countries:["IN"],arrangement:.remote).includes(job))
+        XCTAssertTrue(try PortalSearch.decode(Data(remote.utf8),source:.himalayas,now:Date(timeIntervalSince1970:3000)).jobs.isEmpty)
     }
 
     func testDirectoryAndFeedUpgradePreservePreviouslySavedJobs() throws {

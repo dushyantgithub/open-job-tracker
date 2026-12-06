@@ -67,6 +67,7 @@ test('mobile bridge and shared D1 enforce discovery, selected drafts and receipt
     const auth = {Authorization:`Bearer ${token}`};
     let generated = 0;
     bridge = mobileBridge({token, tracker:origin, generate: async ({ job, resume:text, roles }) => {
+      if (job.description === 'Test provider error handling') throw Error('Synthetic private subprocess details');
       generated++;
       assert.match(job.description, /PostgreSQL/);
       assert.equal(text,resume);
@@ -172,6 +173,9 @@ test('mobile bridge and shared D1 enforce discovery, selected drafts and receipt
     assert.equal(interview.plan.length,3);
     assert.equal((await mobile('/api/interview',{id:selected[0]})).questions.length,4);
     assert.equal(generated,1,'same job and evidence reuses private plan');
+    const providerFailure = await mobile('/api/interview',{id:selected[0],description:'Test provider error handling'});
+    assert.equal(providerFailure.status,502);
+    assert.doesNotMatch(providerFailure.error,/Synthetic private subprocess details/);
     assert.throws(() => validateInterview({...examplePlan,questions:examplePlan.questions.map(q=>({...q,resumeEvidence:'Invented evidence'}))},resume),/could not be verified/);
 
     assert.equal((await mobile('/api/mobile',{action:'mobile_prepare',jobIds:['b']})).status,200);
@@ -190,6 +194,19 @@ test('mobile bridge and shared D1 enforce discovery, selected drafts and receipt
     assert.deepEqual(state.discarded.map(job=>job.id),['b']);
     assert.equal(state.submitted.length,1);
     assert.equal(state.pending.length,0);
+
+    const reapply = {action:'mobile_prepare',jobIds:['b']};
+    const queuedAgain = await Promise.all([mobile('/api/mobile',reapply),mobile('/api/mobile',reapply)]);
+    assert.deepEqual(queuedAgain.map(result => result.status),[200,200]);
+    assert.equal(queuedAgain[0].request.id,queuedAgain[1].request.id);
+    assert.notEqual(queuedAgain[0].request.id,retryId);
+    state = await mobile('/api/mobile');
+    assert.deepEqual(state.discarded,[]);
+    assert.deepEqual(state.pending.map(job => job.id),['b']);
+    assert.equal(state.pending[0].status,'preparing');
+    assert.equal(state.pending[0].review,undefined,'reapplying clears the old handoff');
+    assert.equal(state.pending[0].reason,undefined);
+    assert.equal(state.submitted.length,1);
   } finally {
     await close(bridge);
     await close(employer);

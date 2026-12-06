@@ -19,12 +19,13 @@ struct FoundView: View {
         return jobs.filter { job in
             (place.isEmpty || job.place == place) &&
             (source.isEmpty || job.discoverySource == source) &&
-            options.includes(job) &&
-            (term.isEmpty || [job.title, job.company, job.place, job.fitSummary ?? ""].contains { $0.localizedCaseInsensitiveContains(term) })
+            (term.isEmpty || [job.title, job.company, job.place, job.fitSummary ?? ""].contains { $0.localizedCaseInsensitiveContains(term) }) &&
+            options.includes(job)
         }
     }
 
     var body: some View {
+        let filtered = self.filtered
         List {
             if let state = model.state {
                 Section {
@@ -225,16 +226,28 @@ struct JobDetail: View {
         return (state.pending + state.submitted + state.found + (state.discarded ?? [])).first { $0.id == initial.id }
     }
 
+    private var canQueue: Bool {
+        switch mode {
+        case .found: model.state?.found.contains { $0.id == initial.id } == true
+        case .discarded: model.state?.discarded?.contains { $0.id == initial.id } == true
+        case .pending, .submitted: false
+        }
+    }
+
     var body: some View {
         let job = liveJob ?? initial
         List {
             Section { JobRow(job:job,status: mode == .discarded ? "Discarded" : nil) }
-            if mode == .found, let state = model.state, state.found.contains(where: { $0.id == job.id }) {
+            if canQueue, let state = model.state {
                 Section {
-                    Button("Apply", systemImage:"tray.and.arrow.down") {
+                    Button(mode == .discarded ? "Reapply" : "Apply", systemImage:"tray.and.arrow.down") {
                         Task { if await model.send(.init(action:"mobile_prepare",jobIds:[job.id])) { dismiss() } }
                     }
-                    .disabled(state.active != nil || state.remaining == 0 || model.busy)
+                    .disabled(state.active != nil || state.remaining == 0 || model.busy || !job.postingIsOpen)
+                    if mode == .discarded {
+                        Text("Start a new draft in Pending Review. You submit it yourself.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                 }
             }
             if let receipt = job.confirmation {
@@ -247,12 +260,18 @@ struct JobDetail: View {
                 Section("Application") {
                     Text(reviewStatus(job,state:state,phoneOnly:!model.connected)).font(.headline)
                     if !model.connected {
-                        Button("Open Employer Form",systemImage:"arrow.up.right.square") {
-                            employerForm = model.employerForm(job)
-                            showEmployer = true
+                        if job.browserApplication == true, let url = job.applicationURL ?? job.jobUrl {
+                            Link(destination:url) { Label("Open Application in Browser",systemImage:"arrow.up.right.square") }
+                            Text("Sign in on the portal if required, then review and submit your application there.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        } else {
+                            Button("Open Employer Form",systemImage:"arrow.up.right.square") {
+                                employerForm = model.employerForm(job)
+                                showEmployer = true
+                            }
+                            Text("Use Autofill Draft on the employer form, review the answers, then submit yourself.")
+                                .font(.footnote).foregroundStyle(.secondary)
                         }
-                        Text("Use Autofill Draft on the employer form, review the answers, then submit yourself.")
-                            .font(.footnote).foregroundStyle(.secondary)
                         Button("Record Employer Confirmation") { showReceipt = true }.disabled(model.busy)
                         Button("Discard Draft",role:.destructive) { showDiscard = true }.disabled(model.busy)
                     }
@@ -290,7 +309,10 @@ struct JobDetail: View {
                 if let salary = job.advertisedSalary { LabeledContent("Compensation",value:salary) }
                 if let source = job.discoverySource { LabeledContent("Source",value:source) }
                 if let url = job.jobUrl, url.scheme == "https", url.user == nil, url.password == nil {
-                    Link(destination:url) { Label("View Job Posting",systemImage:"arrow.up.right.square") }
+                    Link(destination:url) {
+                        Label(job.discoverySource == PortalSearch.Source.himalayas.rawValue ? "View on Himalayas" : "View Job Posting",
+                              systemImage:"arrow.up.right.square")
+                    }
                 }
             }
         }

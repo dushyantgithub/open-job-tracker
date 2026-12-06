@@ -3,7 +3,7 @@ import { authorize, json, failure, readRun } from "@/lib/server";
 import { activeRequest, appliedTotal } from "@/lib/onboarding";
 import { saveJobs } from "@/lib/job-writes";
 import { POST as workerPOST } from "@/app/api/worker/route";
-import type { Job } from "@/lib/tracker";
+import { discardedDraftReason, type Job } from "@/lib/tracker";
 export async function POST(request:Request){
  const denied=authorize(request);if(denied)return denied;
  try{
@@ -16,7 +16,7 @@ export async function POST(request:Request){
   const current=await activeRequest();
   if(!current||current.id!==job.review.requestId||!["acknowledged","pausing"].includes(current.status)||!["awaiting_review","paused"].includes((await readRun()).status))return json({error:"Wait for the agent to hand off this batch before recording a review. Paused drafts can still be reviewed or discarded before releasing the checkpoint."},409);
   if(job.status!=="ready_for_review")return json({error:"This application is no longer awaiting review."},409);
-  let patch:Partial<Job>={id:job.id,status:"skipped",reason:"Owner discarded the prepared application without submitting."};
+  let patch:Partial<Job>={id:job.id,status:"skipped",reason:discardedDraftReason};
   if(body.action==="record_submission"){
    if(body.confirmedByUser!==true||typeof body.confirmation!=="string"||!body.confirmation.trim()||body.confirmation.length>4000||typeof body.appliedAt!=="string"||!Number.isFinite(Date.parse(body.appliedAt))||Date.parse(body.appliedAt)>Date.now()+60000||Date.parse(body.appliedAt)<Date.parse(job.review.preparedAt))return json({error:"Confirm you submitted it, and enter the actual receipt and submission time after preparation."},400);
    patch={id:job.id,status:"applied",confirmation:body.confirmation.trim(),appliedAt:new Date(body.appliedAt).toISOString(),userSubmittedAt:new Date().toISOString()};

@@ -60,7 +60,10 @@ struct SourceDirectoryView: View {
 
     var body: some View {
         List {
-            Section("Automatic job feeds") {
+            Section {
+                NavigationLink("Automatic Portal Search") { PortalSearchSettings() }
+            }
+            Section {
                 ForEach(model.phone.boards) { board in
                     Toggle(isOn:Binding(get:{ model.phone.enabledBoards.contains(board) },
                                        set:{ model.setBoardEnabled(board,enabled:$0) })) {
@@ -74,6 +77,10 @@ struct SourceDirectoryView: View {
                     for board in offsets.map({ model.phone.boards[$0] }) { model.removeBoard(board) }
                 }
                 Button("Add Job Board",systemImage:"plus") { addingBoard = true }
+            } header: {
+                Text("Saved company boards")
+            } footer: {
+                Text("Find Jobs also checks a rotating selection of live Greenhouse, Lever, and Ashby company boards.")
             }
             Section {
                 Button("Save Job Link",systemImage:"bookmark") { savingJob = true }
@@ -119,6 +126,50 @@ struct SourceDirectoryView: View {
                 }
             }
         }
+    }
+}
+
+private struct PortalSearchSettings: View {
+    @State private var expiresAt = PortalSearchKey.load()?.expiresAt
+    @State private var key = ""
+    @State private var error: String?
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent("Himalayas",value:"On")
+                LabeledContent("Google Jobs and Indeed (US)",value:expiresAt == nil ? "Setup needed" : "On")
+                if let expiresAt {
+                    LabeledContent("Search key expires",value:expiresAt.formatted(date:.abbreviated,time:.omitted))
+                }
+                SecureField("SerpApi key",text:$key)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                Button("Save Search Key") {
+                    do {
+                        expiresAt = try PortalSearchKey.save(key).expiresAt
+                        key = ""
+                        error = nil
+                    } catch { self.error = error.localizedDescription }
+                }.disabled(key.trimmed.isEmpty)
+                if expiresAt != nil {
+                    Button("Remove Search Key",role:.destructive) {
+                        do {
+                            try PortalSearchKey.remove()
+                            expiresAt = nil
+                            error = nil
+                        } catch { self.error = error.localizedDescription }
+                    }
+                }
+                Link("Open SerpApi Dashboard",destination:URL(string:"https://serpapi.com/dashboard")!)
+                if let error { Text(error).foregroundStyle(.red) }
+            } footer: {
+                Text("Find Jobs uses your saved role and location to search. Google Jobs and Indeed use up to eight SerpApi searches per tap. The key is kept on this iPhone for 30 days.")
+            }
+            Section("Portal sign-in") {
+                Text("When a posting requires an account, sign in on the portal in your browser. Choose your Google account there if the portal offers that option. The browser keeps the session according to the portal’s settings.")
+            }
+        }
+        .navigationTitle("Automatic Portal Search")
     }
 }
 

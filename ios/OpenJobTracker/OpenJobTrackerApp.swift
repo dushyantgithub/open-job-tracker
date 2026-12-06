@@ -107,7 +107,17 @@ final class TrackerModel: ObservableObject {
 
     @discardableResult
     func saveProfile(_ profile: PhoneProfile) -> Bool {
-        do { try updatePhone { $0.profile = profile }; return true }
+        do {
+            try updatePhone {
+                if $0.profile.targetRoles != profile.targetRoles || $0.profile.targetLocations != profile.targetLocations ||
+                    $0.profile.searchOptions != profile.searchOptions {
+                    $0.discoveryPage = nil
+                    $0.portalSearchCursors = nil
+                }
+                $0.profile = profile
+            }
+            return true
+        }
         catch { self.error = error.localizedDescription; return false }
     }
 
@@ -135,6 +145,7 @@ final class TrackerModel: ObservableObject {
                 guard !workspace.boards.contains(where:{ $0.id == board.id }) else { throw TrackerError.message("This board is already on your list.") }
                 guard workspace.boards.count < 12 else { throw TrackerError.message("Choose up to 12 boards.") }
                 workspace.boards.append(board)
+                workspace.disabledSources?.remove(board.id)
             }
             return true
         } catch { self.error = error.localizedDescription; return false }
@@ -144,6 +155,9 @@ final class TrackerModel: ObservableObject {
         do {
             try updatePhone {
                 $0.boards.removeAll { $0.id == board.id }
+                var disabled = $0.disabledSources ?? []
+                disabled.insert(board.id)
+                $0.disabledSources = disabled
                 $0.jobs.removeAll { $0.sourceID == board.id && $0.status == "discovered" }
             }
         } catch { self.error = error.localizedDescription }
@@ -186,14 +200,36 @@ final class TrackerModel: ObservableObject {
         guard let resume = phone.resume, !phone.profile.targetRoles.isEmpty else {
             throw TrackerError.message("Add a resume and target roles in Settings first.")
         }
-        guard !phone.enabledBoards.isEmpty else { throw TrackerError.message("Add at least one employer board in Settings.") }
-        let searched = await BoardSearch.search(profile:phone.profile,resume:resume,boards:phone.enabledBoards)
+        let profile = phone.profile
+        let pinnedBoards = phone.enabledBoards
+        let page = phone.discoveryPage ?? 0
+        async let portalResults = PortalSearch.search(profile:profile,resume:resume,page:page,
+                                                       cursors:phone.portalSearchCursors ?? [:],key:PortalSearchKey.load())
+        let directory = try? await PublicBoardDirectory.load()
+        let excluded = Set(pinnedBoards.map(\.id)).union(phone.disabledSources ?? [])
+        let publicBoards = directory?.boards(page:page,excluding:excluded) ?? []
+        let searched = await BoardSearch.search(profile:profile,resume:resume,boards:pinnedBoards + publicBoards)
+        let portals = await portalResults
         try updatePhone {
-            let keep = Set($0.enabledBoards.map(\.id))
-            $0.merge(searched.jobs.filter { keep.contains($0.sourceID ?? "") },searched:searched.searched.intersection(keep))
-            let count = $0.jobs.filter { $0.status == "discovered" }.count
-            let unavailable = searched.unavailable.isEmpty ? "" : " Couldn’t check: \(searched.unavailable.joined(separator:", "))."
-            $0.lastMessage = "\(count) available matches.\(unavailable)"
+            let refreshed = searched.searched.union(portals.flatMap(\.refreshed))
+            $0.merge(searched.jobs + portals.flatMap(\.jobs),searched:refreshed)
+            var cursors = $0.portalSearchCursors ?? [:]
+            for result in portals {
+                for (query,cursor) in result.continuation { cursors[query] = cursor.isEmpty ? nil : cursor }
+            }
+            $0.portalSearchCursors = cursors
+            if !refreshed.isEmpty || portals.contains(where: { !$0.continuation.isEmpty }) {
+                $0.discoveryPage = (page % 1_000_000) + 1
+            }
+            let missed = searched.unavailable.count
+            let completed = portals.filter { !$0.continuation.isEmpty && !$0.incomplete }.map(\.source.rawValue)
+            let incomplete = portals.filter(\.incomplete).map(\.source.rawValue)
+            let checked = ["\(searched.searched.count) company feeds"] + completed
+            var notes = ["\($0.found.count) matches. Searched \(checked.joined(separator:", "))."]
+            if missed > 0 { notes.append("\(missed) company feeds unavailable.") }
+            if directory == nil { notes.append("Public company directory unavailable.") }
+            if !incomplete.isEmpty { notes.append("Incomplete search on \(incomplete.joined(separator:", ")).") }
+            $0.lastMessage = notes.joined(separator:" ")
         }
     }
 
@@ -238,7 +274,7 @@ final class TrackerModel: ObservableObject {
     func employerForm(_ job: Job) -> EmployerForm {
         if let existing = forms[job.id] { return existing }
         let form = EmployerForm(job:job, board:phone.boards.first { $0.id == job.sourceID }) { [weak self] isReady in
-            guard let self else { return }
+            guard let self, self.phone.queued.contains(where: { $0.id == job.id && $0.queuedAt == job.queuedAt }) else { return }
             if isReady { self.ready.insert(job.id) } else { self.ready.remove(job.id) }
             if !self.connected { self.state = self.phone.state(ready:self.ready) }
         }
