@@ -100,6 +100,7 @@ struct Job: Codable, Identifiable {
     var postingExpiresAt: Date?
     var worldwideRemote: Bool?
     var browserApplication: Bool?
+    var discoverySnippet: String?
 
     var place: String { location ?? country ?? "Location unspecified" }
     var postingIsOpen: Bool { postingExpiresAt.map { $0 > .now } ?? true }

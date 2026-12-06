@@ -170,6 +170,65 @@ final class PhoneWorkspaceTests: XCTestCase {
         XCTAssertTrue(try PortalSearch.decode(Data(remote.utf8),source:.himalayas,now:Date(timeIntervalSince1970:3000)).jobs.isEmpty)
     }
 
+    func testIndexedPortalSearchKeepsIndividualPostingsAndLeavesJobDescriptionsUnverified() throws {
+        let routes: [(PortalSearch.Source,String)] = [
+            (.yCombinator,"https://www.ycombinator.com/companies/fixture/jobs/A12-backend-engineer"),
+            (.wellfound,"https://wellfound.com/jobs/321-backend-engineer"),
+            (.welcomeToTheJungle,"https://app.welcometothejungle.com/jobs/W48XX-61"),
+            (.zipRecruiter,"https://www.ziprecruiter.com/c/fixture/Job/Backend-Engineer/-in-New-York?jid=fixture"),
+            (.linkedin,"https://uk.linkedin.com/jobs/view/backend-engineer-at-fixture-98765"),
+            (.indeed,"https://in.indeed.com/viewjob?jk=0123456789abcdef")
+        ]
+        for (source,route) in routes {
+            let payload = ["organic_results":[
+                ["title":"Backend Engineer at Fixture | Search Portal","link":route,"snippet":"Public result preview."],
+                ["title":"Backend Engineer at Fixture","link":"https://example.invalid/jobs/123","snippet":"Wrong host."]
+            ]]
+            let results = try PortalSearch.decodeIndex(JSONSerialization.data(withJSONObject:payload),source:source)
+            XCTAssertEqual(results.jobs.count,1,source.rawValue)
+            let job = try XCTUnwrap(results.jobs.first)
+            XCTAssertEqual(job.title,"Backend Engineer")
+            XCTAssertEqual(job.company,"Fixture")
+            XCTAssertEqual(job.discoverySource,source.rawValue)
+            XCTAssertEqual(job.discoverySnippet,"Public result preview.")
+            XCTAssertNil(job.jobDescription)
+            XCTAssertEqual(job.browserApplication,true)
+            if source == .linkedin { XCTAssertEqual(job.jobUrl?.absoluteString,"https://www.linkedin.com/jobs/view/98765") }
+        }
+        XCTAssertNil(PortalSearch.Source.zipRecruiter.indexedPosting(URL(string:"https://www.ziprecruiter.com/jobs/backend-engineer")!))
+        XCTAssertNil(PortalSearch.Source.linkedin.indexedPosting(URL(string:"https://linkedin.com.evil.invalid/jobs/view/98765")!))
+    }
+
+    func testDirectPortalResultsPreserveAttributionAndExcludeExpiredRows() throws {
+        let xml = """
+        <rss><channel>
+        <item><title>Fixture: Backend Engineer</title><region>Anywhere in the World</region>
+          <link>https://weworkremotely.com/remote-jobs/fixture-engineer?utm_source=rss&amp;utm_medium=rss</link>
+          <description><![CDATA[<p>Build APIs.</p>]]></description><expires_at>Tue, 05 Jan 2027 19:20:01 +0000</expires_at>
+        </item>
+        <item><title>Fixture: Expired role</title><link>https://weworkremotely.com/remote-jobs/fixture-expired</link>
+          <expires_at>Wed, 01 Jan 2020 00:00:00 +0000</expires_at>
+        </item></channel></rss>
+        """
+        let feed = try RemoteJobsFeed.decode(Data(xml.utf8),now:Date(timeIntervalSince1970:1_795_000_000))
+        XCTAssertEqual(feed.map(\.title),["Backend Engineer"])
+        XCTAssertEqual(feed.first?.applicationURL?.query,"utm_source=rss&utm_medium=rss")
+        XCTAssertEqual(feed.first?.jobDescription,"Build APIs.")
+        XCTAssertEqual(feed.first?.worldwideRemote,true)
+
+        let hiringCafe = """
+        {"jobs":[{"title":"Backend Engineer","company":"Fixture","location":"Pune, India","workplaceType":"Onsite",
+                  "requirementsSummary":"Swift and PostgreSQL",
+                  "applyUrl":"https://hiringcafe.com/job/fixture-123?utm_source=chatgpt"},
+                 {"title":"Wrong host","company":"Fixture","applyUrl":"https://example.invalid/job/example"}]}
+        """
+        let jobs = try HiringCafeSearch.decode(Data(hiringCafe.utf8))
+        XCTAssertEqual(jobs.map(\.title),["Backend Engineer"])
+        XCTAssertEqual(jobs.first?.applicationURL?.query,"utm_source=chatgpt")
+        XCTAssertEqual(jobs.first?.discoverySnippet,"Swift and PostgreSQL")
+        XCTAssertTrue(jobs.first.map { SearchOptions(countries:["IN"],indiaCities:["Pune"]).includes($0) } ?? false)
+    }
+
     func testDirectoryAndFeedUpgradePreservePreviouslySavedJobs() throws {
         var workspace = PhoneWorkspace()
         workspace.boards = [EmployerBoard(company:"Custom",portal:.lever,slug:"custom",europe:false)]

@@ -54,10 +54,18 @@ struct PortalSearchKey: Codable {
 enum PortalSearch {
     enum Source: String, CaseIterable {
         case himalayas = "Himalayas"
+        case weWorkRemotely = "We Work Remotely"
+        case hiringCafe = "HiringCafe"
         case google = "Google Jobs"
         case indeed = "Indeed"
+        case yCombinator = "Y Combinator"
+        case wellfound = "Wellfound"
+        case welcomeToTheJungle = "Welcome to the Jungle"
+        case zipRecruiter = "ZipRecruiter"
+        case linkedin = "LinkedIn"
 
         var id: String { "PortalSearch:\(rawValue)" }
+        static let publicSources: [Self] = [.himalayas,.weWorkRemotely,.hiringCafe]
     }
 
     struct Result {
@@ -121,7 +129,7 @@ enum PortalSearch {
         }
     }
 
-    private static let session: URLSession = {
+    static let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
         config.urlCache = nil
@@ -138,24 +146,38 @@ enum PortalSearch {
         let width = min(4,plans.count)
         let first = (max(0,page) % plans.count * width) % plans.count
         let batch = (0..<width).map { plans[(first + $0) % plans.count] }
-        let sources: [Source] = key == nil ? [.himalayas] : Source.allCases
+        let sources = key == nil ? Source.publicSources : Source.allCases
         let terms = Set(resume.suggestedRoles.flatMap(BoardSearch.roleWords))
         return await withTaskGroup(of:Result.self) { group in
             for source in sources {
-                if source == .himalayas, let arrangement = profile.searchOptions?.arrangement, arrangement != .remote { continue }
+                if [.himalayas,.weWorkRemotely].contains(source),
+                   let arrangement = profile.searchOptions?.arrangement, arrangement != .remote { continue }
                 group.addTask {
+                    if source == .weWorkRemotely { return await searchRemoteFeed(profile:profile) }
                     var jobs: [Job] = []
                     var refreshed: Set<String> = []
                     var continuation: [String:String] = [:]
                     var incomplete = false
-                    for (role,area) in batch {
-                        if source == .indeed, let country = area.country, country != "US" { continue }
+                    // Keep the original eight-request limit for the user's search key.
+                    let queryLimit = min(plans.count,source == .google ? 2 : 1)
+                    let queries = source == .himalayas ? batch : (0..<queryLimit).map {
+                        plans[(max(0,page) % plans.count + $0) % plans.count]
+                    }
+                    for (role,area) in queries {
                         let remote = profile.searchOptions?.arrangement == .remote
                         let queryID = "\(source.id):\(role):\(area.name):\(remote)"
                         let cursor = cursors[queryID]
+                        let indexed = source.indexScope != nil && (source != .indeed || (area.country != nil && area.country != "US"))
                         do {
-                            let data = try await fetch(source,role:role,area:area,key:key,remote:remote,cursor:cursor)
-                            let listings = try decode(data,source:source,cursor:cursor)
+                            let listings: ListingPage
+                            if source == .hiringCafe {
+                                let jobs = try await HiringCafeSearch.find(role:role,location:area.name,
+                                                                          arrangement:profile.searchOptions?.arrangement)
+                                listings = ListingPage(jobs:jobs,next:nil)
+                            } else {
+                                let data = try await fetch(source,role:role,area:area,key:key,remote:remote,cursor:cursor,indexed:indexed)
+                                listings = try indexed ? decodeIndex(data,source:source) : decode(data,source:source,cursor:cursor)
+                            }
                             jobs += listings.jobs.map { job in
                                 var job = job
                                 if source == .himalayas, job.countryCodes?.isEmpty == true, let country = area.country {
@@ -163,10 +185,19 @@ enum PortalSearch {
                                 }
                                 job.sourceID = queryID
                                 let matches = terms.intersection(BoardSearch.roleWords(job.jobDescription ?? "")).sorted().prefix(5)
-                                job.fitSummary = matches.isEmpty ? "Found while searching for \(role)." :
+                                job.fitSummary = indexed ? "Public search result. Check availability and location on \(source.rawValue)." :
+                                    matches.isEmpty ? "Found while searching for \(role)." :
                                     "Found while searching for \(role). Related resume terms: \(matches.joined(separator:", "))."
                                 return job
-                            }.filter { profile.searchOptions?.includes($0) ?? true }
+                            }.filter { job in
+                                if indexed && !titleMatches(job.title,role:role) { return false }
+                                guard var options = profile.searchOptions else { return true }
+                                if indexed && job.location == nil {
+                                    options.countries = []
+                                    options.indiaCities = []
+                                }
+                                return options.includes(job)
+                            }
                             if cursor == nil { refreshed.insert(queryID) }
                             continuation[queryID] = listings.next ?? ""
                         } catch {
@@ -181,6 +212,20 @@ enum PortalSearch {
             var results: [Result] = []
             for await result in group { results.append(result) }
             return results.sorted { $0.source.rawValue < $1.source.rawValue }
+        }
+    }
+
+    private static func searchRemoteFeed(profile: PhoneProfile) async -> Result {
+        let source = Source.weWorkRemotely
+        do {
+            let data = try await get(URL(string:"https://weworkremotely.com/remote-jobs.rss")!)
+            let jobs = try RemoteJobsFeed.decode(data).filter { job in
+                profile.targetRoles.contains { titleMatches(job.title,role:$0) } &&
+                (profile.searchOptions?.includes(job) ?? true)
+            }
+            return Result(source:source,jobs:jobs,refreshed:[source.id],continuation:[source.id:""],incomplete:false)
+        } catch {
+            return Result(source:source,jobs:[],refreshed:[],continuation:[:],incomplete:true)
         }
     }
 
@@ -199,7 +244,7 @@ enum PortalSearch {
     }
 
     private static func fetch(_ source: Source, role: String, area: SearchArea, key: PortalSearchKey?,
-                              remote: Bool, cursor: String?) async throws -> Data {
+                              remote: Bool, cursor: String?, indexed: Bool) async throws -> Data {
         var components = URLComponents()
         components.scheme = "https"
         let remoteQuery = remote ? role + " remote" : role
@@ -210,22 +255,26 @@ enum PortalSearch {
             components.queryItems = [URLQueryItem(name:"q",value:role)]
             if let country = area.country { components.queryItems?.append(URLQueryItem(name:"country",value:country)) }
             if let cursor { components.queryItems?.append(URLQueryItem(name:"page",value:cursor)) }
-        case .google, .indeed:
+        default:
             guard let key else { throw URLError(.userAuthenticationRequired) }
             components.host = "serpapi.com"
             components.path = "/search.json"
-            let engine = source == .google ? "google_jobs" : "indeed_jobs"
-            components.queryItems = [URLQueryItem(name:"engine",value:engine), URLQueryItem(name:"q",value:remoteQuery),
+            let engine = indexed ? "google" : (source == .google ? "google_jobs" : "indeed_jobs")
+            let terms = indexed ? [source.indexScope,remoteQuery,area.name].compactMap { $0 }.joined(separator:" ") : remoteQuery
+            components.queryItems = [URLQueryItem(name:"engine",value:engine), URLQueryItem(name:"q",value:terms),
                                      URLQueryItem(name:"api_key",value:key.value)]
-            if !area.name.isEmpty {
+            if !indexed && !area.name.isEmpty {
                 components.queryItems?.append(URLQueryItem(name:source == .google ? "location" : "l",value:area.name))
             }
-            if source == .google, let country = area.country {
+            if indexed || source == .google, let country = area.country {
                 components.queryItems?.append(URLQueryItem(name:"gl",value:country == "GB" ? "uk" : country.lowercased()))
             }
             if source == .google, let cursor { components.queryItems?.append(URLQueryItem(name:"next_page_token",value:cursor)) }
         }
-        let url = components.url!
+        return try await get(components.url!)
+    }
+
+    private static func get(_ url: URL) async throws -> Data {
         let (data,response) = try await session.data(from:url)
         guard let response = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         if [401,403,429].contains(response.statusCode) { throw URLError(.userAuthenticationRequired) }
@@ -273,7 +322,7 @@ enum PortalSearch {
         return ListingPage(jobs:jobs,next:results.serpapi_pagination?.next_page_token.flatMap { (1...4096).contains($0.count) ? $0 : nil })
     }
 
-    private static func safePosting(_ url: URL) -> Bool {
+    static func safePosting(_ url: URL) -> Bool {
         url.scheme == "https" && url.host?.contains(".") == true && url.user == nil && url.password == nil && url.port == nil
     }
 }

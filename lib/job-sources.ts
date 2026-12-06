@@ -9,10 +9,22 @@ export const companyCareers: Record<string, string> = {
   "Amazon Jobs": "https://www.amazon.jobs/en/search",
 };
 export type SourceStrategy = "balanced" | "best_fit";
+const portalSearchUrls: Record<string, string> = {
+  "Y Combinator / Work at a Startup": "https://www.ycombinator.com/jobs",
+  "Wellfound": "https://wellfound.com/jobs",
+  "HiringCafe": "https://hiringcafe.com/",
+  "Himalayas": "https://himalayas.app/jobs",
+  "We Work Remotely": "https://weworkremotely.com/remote-jobs",
+  "Welcome to the Jungle": "https://www.welcometothejungle.com/en/jobs",
+  "ZipRecruiter": "https://www.ziprecruiter.com/jobs",
+  "Indeed": "https://www.indeed.com/",
+  "LinkedIn": "https://www.linkedin.com/jobs/",
+};
 export const searchPortalOptions = [
   "Company careers", "Y Combinator / Work at a Startup", "Greenhouse", "Ashby", "Lever",
   "SmartRecruiters", "Recruitee", "JazzHR", "Gem",
   "LinkedIn", "Naukri", "Instahyre", "Wellfound", "Cutshort", "Indeed",
+  "HiringCafe", "Himalayas", "We Work Remotely", "Welcome to the Jungle", "ZipRecruiter",
   ...Object.keys(companyCareers),
 ] as const;
 export const defaultSearchPortals: string[] = [...searchPortalOptions.slice(0, 9), ...Object.keys(companyCareers)];
@@ -20,6 +32,8 @@ export function sourceSearchInstructions(portals: readonly string[] = defaultSea
   return `OFFICIAL COMPANY CAREERS
 ${portals.filter(p=>companyCareers[p]).map(p=>`${p}: ${companyCareers[p]}`).join("\n")}
 Follow official redirects and verify the actual employer on each role. X Careers currently redirects to xAI careers; do not label unrelated employers as X. A company source does not imply salary, visa or role eligibility.
+SELECTED JOB PORTALS
+${portals.filter(p=>portalSearchUrls[p]).map(p=>p + ": " + portalSearchUrls[p]).join("\n")}
 SOURCE SELECTION: ${strategy}
 ${strategy === "balanced" ? "Among equally suitable, eligible roles, prefer a different discovery source and application portal from the previous application. Select from the least represented eligible sources in this batch, using the saved ledger to count completed/prepared work. If only one source has strong matches, use it within its limits and record why. Never downgrade role fit or create filler applications to force diversity." : "Prioritize the strongest eligible role matches after checking each selected source."}
 Source rotation broadens coverage. It is not proven ATS protection: several discovery sites may lead to the same employer or ATS. Never switch sources, accounts or networks to evade a challenge, rate limit or block.

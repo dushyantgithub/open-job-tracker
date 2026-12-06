@@ -106,17 +106,23 @@ Mac off. A private iPhone workspace is separate from the desktop tracker.
    visa-only searches require explicit support in the posting.
    **Find Jobs** checks your saved company boards, a rotating batch of live
    Greenhouse, Lever, and Ashby feeds from the [Open ATS Feed directory](https://github.com/veresk06/open-ats-feed),
-   and matching [Himalayas](https://himalayas.app/api) remote listings. Each search
-   checks a bounded batch and the next search moves through the directory.
+   and searches [Himalayas](https://himalayas.app/api),
+   [We Work Remotely](https://weworkremotely.com/remote-job-rss-feed), and
+   [HiringCafe](https://hiringcafe.com/documentation/hiringcafe-chatgpt-app)
+   directly. Each search checks a bounded batch, and the next search moves
+   through the company directory and the saved search combinations.
    **Settings → Job Sources → Automatic Portal Search** accepts your own
-   [SerpApi key](https://serpapi.com/dashboard) to add Google Jobs and Indeed (US)
-   results. Each tap can use up to eight search requests from your provider plan.
-   The app sends role and location queries, keeps the key in this iPhone’s Keychain
-   for 30 days, and leaves your resume and email on the phone during discovery.
-   For restricted portals such as Instahyre, Naukri, and LinkedIn, use the site
-   and **Save Job Link**. Sign in on the site with your chosen Google account
-   where supported. The browser handles credentials and the portal controls
-   when its session expires.
+   [SerpApi key](https://serpapi.com/dashboard) to add Google Jobs, Indeed, and
+   public job results from Y Combinator, Wellfound, Welcome to the Jungle,
+   ZipRecruiter, and LinkedIn. Indeed uses its structured results in the US
+   and public indexed results for other selected countries. Indexed results
+   link to individual postings and may have limited job details. Check their
+   availability and missing details on the portal. Each tap uses up to eight
+   searches from your provider plan. The app sends role and location queries
+   and keeps the key in this iPhone’s Keychain for 30 days.
+   For other portals, use the site and **Save Job Link**. When a portal asks
+   you to sign in, use your chosen account on its site. The browser handles
+   credentials and the portal controls when its session expires.
 3. Choose **Apply** or **Apply All** to make phone drafts. Open the employer
    form and use **Autofill Draft**. The app uses your profile, saved answers
    and resume, then offers to send remaining resume questions to ChatGPT.

@@ -47,8 +47,9 @@ challenges. Inspect uncertain submissions before retrying to prevent duplicates.
 
 The standalone iPhone workspace keeps its resume, profile, drafts, receipts
 and prep plans in a protected app directory excluded from device backups.
-Public company-board reads send no applicant information. Automatic portal search
-sends target roles and locations to Himalayas and, if enabled, SerpApi. It keeps
+Public company-board and RSS feed reads send no applicant information. Automatic
+portal search sends target roles and locations to Himalayas, HiringCafe and,
+if enabled, SerpApi. It keeps
 the resume, profile email and contact fields on the iPhone during discovery.
 SerpApi keys live in device-only Keychain, expire in Job Tracker after 30 days,
 and can be removed in Settings. The phone sends the key only to SerpApi over

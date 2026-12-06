@@ -299,6 +299,9 @@ struct JobDetail: View {
                 }
             }
             if let summary = job.fitSummary { Section("Why it matches") { Text(summary) } }
+            if let snippet = job.discoverySnippet, !snippet.isEmpty {
+                Section("Search result excerpt") { Text(snippet).textSelection(.enabled) }
+            }
             if let description = job.jobDescription { Section("Job description") { Text(description).textSelection(.enabled) } }
             Section("Posting") {
                 let arrangement = WorkArrangement.detect(job)
@@ -310,8 +313,9 @@ struct JobDetail: View {
                 if let source = job.discoverySource { LabeledContent("Source",value:source) }
                 if let url = job.jobUrl, url.scheme == "https", url.user == nil, url.password == nil {
                     Link(destination:url) {
-                        Label(job.discoverySource == PortalSearch.Source.himalayas.rawValue ? "View on Himalayas" : "View Job Posting",
-                              systemImage:"arrow.up.right.square")
+                        let source = job.discoverySource.flatMap(PortalSearch.Source.init(rawValue:))
+                        let name = job.browserApplication == true && source != .google ? source?.rawValue : nil
+                        Label(name.map { "View on \($0)" } ?? "View Job Posting",systemImage:"arrow.up.right.square")
                     }
                 }
             }

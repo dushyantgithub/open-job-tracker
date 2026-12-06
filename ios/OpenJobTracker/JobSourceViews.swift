@@ -137,8 +137,10 @@ private struct PortalSearchSettings: View {
     var body: some View {
         Form {
             Section {
-                LabeledContent("Himalayas",value:"On")
-                LabeledContent("Google Jobs and Indeed (US)",value:expiresAt == nil ? "Setup needed" : "On")
+                ForEach(PortalSearch.Source.publicSources,id:\.self) { source in
+                    LabeledContent(source.rawValue,value:"On")
+                }
+                LabeledContent("Search key",value:expiresAt == nil ? "Setup needed" : "Saved")
                 if let expiresAt {
                     LabeledContent("Search key expires",value:expiresAt.formatted(date:.abbreviated,time:.omitted))
                 }
@@ -163,7 +165,7 @@ private struct PortalSearchSettings: View {
                 Link("Open SerpApi Dashboard",destination:URL(string:"https://serpapi.com/dashboard")!)
                 if let error { Text(error).foregroundStyle(.red) }
             } footer: {
-                Text("Find Jobs uses your saved role and location to search. Google Jobs and Indeed use up to eight SerpApi searches per tap. The key is kept on this iPhone for 30 days.")
+                Text("A SerpApi key enables Google Jobs, Indeed, and public job results from Y Combinator, Wellfound, Welcome to the Jungle, ZipRecruiter, and LinkedIn. Find Jobs uses up to eight SerpApi searches per tap. The key is kept on this iPhone for 30 days.")
             }
             Section("Portal sign-in") {
                 Text("When a posting requires an account, sign in on the portal in your browser. Choose your Google account there if the portal offers that option. The browser keeps the session according to the portal’s settings.")
