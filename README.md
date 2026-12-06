@@ -23,6 +23,8 @@ are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 - Tracks verified applications, research, exclusions, blockers, salary details,
   sponsorship information, resume versions, and confirmation evidence.
 - Supports search, sorting, filters, detail drawers, live updates, and CSV export.
+- Includes a [native iPhone companion](#iphone-setup) for job discovery, draft review,
+  confirmed submissions, and interview preparation.
 - Saves selected search portals, including LinkedIn, Naukri, Instahyre, Wellfound, Cutshort and Indeed. The agent must check each selected source and log checked, no-match or blocked outcomes.
 - Includes official careers sources for Google, Anthropic, OpenAI, Meta, X, Atlassian, Microsoft and Amazon, plus balanced source coverage among equally suitable roles.
 - Supports human takeover for CAPTCHA/login blockers with a saved checkpoint and same-worker resume. Increasing application pace shows an immediate risk warning. See [takeover and source coverage](docs/HUMAN-TAKEOVER.md).
@@ -89,6 +91,80 @@ preview and development server share this copy's `.wrangler/state/` database.
 To update a copy, preserve its private state, install the new locked dependencies,
 run the build, apply pending migrations, and restart the server. Do not replace a
 working database with another user's data or a demo seed.
+
+## iPhone setup
+
+The SwiftUI app uses the same resume, search preferences and application ledger as
+the desktop tracker. Each person sets up their own macOS host, private database,
+Codex sign-in and phone pairing. The iPhone project requires Xcode and iOS 17+.
+
+1. Follow **Local setup** above, including `npm run db:migrate`. Keep the tracker
+   on loopback. Upload your resume and save your profile on desktop. If desktop
+   setup already queued a run, pause it before using **Find Jobs** on iOS.
+2. Install the [official Codex CLI](https://developers.openai.com/codex/cli) and
+   use your own ChatGPT sign-in in the OS credential store:
+
+   ```sh
+   codex -c 'cli_auth_credentials_store="keyring"' login
+   codex -c 'cli_auth_credentials_store="keyring"' login status
+   npm run worker -- --mobile --check
+   npm run worker -- --mobile
+   ```
+
+   Choose ChatGPT in the login flow. Keep the worker running on the Mac and
+   configure its authorized search and browser tools. **Find Jobs** is a
+   discovery-only run. Mobile **Apply** and **Apply All** queue only the
+   selected job IDs for preparation, regardless of the desktop submission mode.
+3. Generate a random pairing key locally, then paste it into the macOS Keychain
+   password prompt. The Keychain service name ends in the tracker port (8787
+   here). Keep the pairing key private and use a different key per tracker.
+
+   ```sh
+   openssl rand -hex 32
+   security add-generic-password -U -a "$USER" -s 'Open Job Tracker Mobile Bridge 8787' -w
+   npm run mobile:bridge
+   ```
+
+   The bridge listens on `127.0.0.1:8788`. Set `TRACKER_URL` if the local tracker
+   uses another port and `MOBILE_PORT` to change the bridge port. You can set
+   `CODEX_BIN` to the official CLI executable if it is outside your PATH.
+   Restart the bridge after rotating the pairing key.
+4. Connect the Mac and iPhone to your private network. For example, use
+   [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) with
+   access limited to your devices, and run `tailscale serve 8788` on the Mac.
+   Use the resulting private HTTPS address. Proxy the bridge port only.
+5. Open `ios/OpenJobTracker.xcodeproj`, select the OpenJobTracker scheme,
+   and run it on the simulator or a signed iPhone. Enter the private HTTPS
+   address and pairing key in the app. For a physical iPhone, select your
+   Apple development team in Xcode's Signing & Capabilities. The app saves the
+   pairing in device-only Keychain. A Debug simulator build also accepts a loopback bridge address.
+
+**Pending Submit** requires a verified, editable employer draft or supported
+owner-authenticated browser handoff that can be reopened on the phone. Open
+the filled application to review and edit the actual fields, then submit on
+the employer's page. Copy its success text or receipt reference and the
+actual submission time into the tracker. The tracker counts owner-verified
+receipts once per posting. It does not contact employers to validate receipts
+independently. A missing field, upload, authorized browser, supported handoff
+or required user action leaves the draft pending or blocked. An ordinary
+posting URL or a Mac-only browser session cannot transfer filled fields to iOS.
+
+**Prepare for a Job** uses a saved job description (or one you paste from
+the original posting) and your current resume/profile for likely interview
+questions, sample answers, skills gaps and practice sessions. Plans are
+cached privately against the evidence used to generate them.
+
+The mobile integration uses the official [non-interactive Codex CLI](https://developers.openai.com/codex/noninteractive)
+with [ChatGPT authentication stored in Keychain](https://developers.openai.com/codex/auth).
+Signed-in Codex usage follows your ChatGPT plan's allowances and credits.
+An OpenAI API key uses separate API pricing and is not used as a fallback
+by the mobile bridge. This setup uses the local CLI sign-in. OpenAI also
+[documents a separate sign-in preview for eligible open-source clients](https://developers.openai.com/siwc/token-sharing-open-source).
+[OpenAI usage and billing guide](https://help.openai.com/en/articles/20001275-chatgpt-work-and-codex).
+
+For a simulator test with synthetic data, run `node tests/ios-fixture.mjs` in
+one terminal and run the OpenJobTracker scheme's UI tests in Xcode. Use a
+disposable simulator or remove its fixture pairing afterward.
 
 ## First run
 

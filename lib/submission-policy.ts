@@ -6,6 +6,7 @@ export interface ApplicationReview {
   expiresAt: string;
   method: "same_browser" | "saved_draft" | "remote_takeover";
   handoffUrl?: string;
+  mobileAccessible?: true;
   instructions: string;
   fieldsComplete: true;
   uploadsComplete: true;
@@ -24,7 +25,7 @@ export function validateReview(value: unknown, now=Date.now()): ApplicationRevie
   if(!Array.isArray(v.uploadedFiles)||!v.uploadedFiles.length||v.uploadedFiles.length>10||v.uploadedFiles.some(x=>typeof x!=="string"||!x.trim()||x.length>200||/[\\/]/.test(x)))throw Error("Record uploaded file names, not file contents or local paths.");
   if(v.handoffUrl!==undefined){const u=new URL(String(v.handoffUrl));if(u.protocol!=="https:"||u.username||u.password||u.search||u.hash)throw Error("Use a private HTTPS handoff URL without credentials, query parameters or fragments. Put navigation instructions in the review note.");}
   if(v.method!=="same_browser"&&!v.handoffUrl)throw Error("Saved drafts and remote takeover require a verified handoff URL.");
-  return {requestId:v.requestId as string,preparedAt:v.preparedAt as string,expiresAt:v.expiresAt as string,method:v.method as ApplicationReview["method"],...(v.handoffUrl?{handoffUrl:v.handoffUrl as string}:{}),instructions:v.instructions as string,summary:v.summary as string,fieldsComplete:true,uploadsComplete:true,uploadedFiles:v.uploadedFiles as string[]};
+  return {requestId:v.requestId as string,preparedAt:new Date(prepared).toISOString(),expiresAt:new Date(expires).toISOString(),method:v.method as ApplicationReview["method"],...(v.handoffUrl?{handoffUrl:v.handoffUrl as string}:{}),instructions:v.instructions as string,summary:v.summary as string,...(v.mobileAccessible === true ? {mobileAccessible:true as const} : {}),fieldsComplete:true,uploadsComplete:true,uploadedFiles:v.uploadedFiles as string[]};
 }
 export function submissionInstructions(preferences?:{submissionMode?:SubmissionMode}|null){
  return `APPLICATION SUBMISSION MODE: ${submissionMode(preferences)}

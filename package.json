@@ -15,7 +15,8 @@
     "worker": "node scripts/codex-worker.mjs",
     "worker:check": "node scripts/codex-worker.mjs --check",
     "test:worker": "node --test tests/worker*.test.mjs",
-    "db:migrate": "node scripts/migrate-local.mjs"
+    "db:migrate": "node scripts/migrate-local.mjs",
+    "mobile:bridge": "node scripts/mobile-bridge.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.7.0",

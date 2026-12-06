@@ -9,7 +9,7 @@ import { activeRequest, appliedTotal, publicRequest, queueBatch, readSetting, se
 export async function POST(request: Request) {
   const denied = authorize(request); if (denied) return denied;
   try {
-    const body = await request.json() as { action?: string; workerId?: string; requestId?: string; status?: string; message?: string; };
+    const body = await request.json() as { action?: string; workerId?: string; requestId?: string; status?: string; message?: string; mobileProtocol?: boolean; };
     const db = getRawDb();
     const now = new Date().toISOString();
     if (body.action === "pause") {
@@ -18,6 +18,8 @@ export async function POST(request: Request) {
         settingStatement("schedule", { enabled: false, paused: true, nextRunAt: null }),
         // Retain the worker checkpoint and allow it to save proof for a form
         // already sent. Its acknowledgement is separate from the owner's pause.
+        db.prepare(`UPDATE jobs SET status='blocked',data=json_set(data,'$.status','blocked','$.reason','Preparation paused before the worker started.'),updated_at=?
+          WHERE status='preparing' AND id IN (SELECT value FROM requests,json_each(requests.job_ids) WHERE requests.status='queued' AND requests.purpose='mobile_prepare')`).bind(now),
         db.prepare("UPDATE requests SET status=CASE WHEN status='queued' THEN 'cancelled' ELSE 'pausing' END, completed_at=CASE WHEN status='queued' THEN ? ELSE completed_at END WHERE status IN ('queued','acknowledged','pausing')").bind(now),
         settingStatement("run", run),
       ]);
@@ -38,6 +40,11 @@ export async function POST(request: Request) {
         WHERE id=? AND status='pausing' AND EXISTS (SELECT 1 FROM settings WHERE id='schedule' AND json_extract(data,'$.paused')=1)
         RETURNING *`).bind(now, body.requestId).first<RequestRow>();
       if (!result) return json({ error: "The request changed. Refresh the dashboard." }, 409);
+      if (result.purpose === "mobile_prepare") {
+        await db.prepare(`UPDATE jobs SET status='blocked',data=json_set(data,'$.status','blocked','$.reason','Preparation stopped.'),updated_at=?
+          WHERE status='preparing' AND id IN (SELECT value FROM json_each(?))
+          AND NOT EXISTS (SELECT 1 FROM requests, json_each(requests.job_ids) WHERE requests.id!=? AND requests.status IN ('queued','acknowledged','pausing') AND value=jobs.id)`).bind(now,result.job_ids || "[]",result.id).run();
+      }
       return json({ paused: true, request: publicRequest(result) });
     }
     if (!body.workerId || !/^[a-zA-Z0-9_-]{1,128}$/.test(body.workerId)) return json({ error: "A valid workerId is required." }, 400);
@@ -56,8 +63,8 @@ export async function POST(request: Request) {
       if (!["acknowledged", "pausing"].includes(row.status)) return json({ request: publicRequest(row), alreadyFinished: true });
       if(body.status==="awaiting_review" && row.status!=="pausing"){
         const preferences=await readSetting<Preferences>("preferences");
-        const ready=await db.prepare("SELECT COUNT(*) n FROM jobs WHERE status='ready_for_review' AND json_extract(data,'$.review.requestId')=? AND json_extract(data,'$.review.expiresAt')>?").bind(row.id,now).first<{n:number}>();
-        if(submissionMode(preferences)!=="manual_review"||!ready?.n)return json({error:"No current prepared applications are available for manual review."},409);
+        const ready=await db.prepare("SELECT COUNT(*) n FROM jobs WHERE status='ready_for_review' AND json_extract(data,'$.review.requestId')=? AND (?='mobile_prepare' OR json_extract(data,'$.review.expiresAt')>?)").bind(row.id,row.purpose || "application",now).first<{n:number}>();
+        if((row.purpose!=="mobile_prepare" && submissionMode(preferences)!=="manual_review")||!ready?.n)return json({error:"No current prepared applications are available for manual review."},409);
         const message="Applications are prepared. Review the original forms and submit them yourself. No new batch will start while review is pending.";
         const handed=await db.batch([
           db.prepare("INSERT INTO settings(id,data) SELECT 'run',? WHERE EXISTS(SELECT 1 FROM requests WHERE id=? AND status='acknowledged') AND EXISTS(SELECT 1 FROM settings WHERE id='schedule' AND json_extract(data,'$.paused')=0) ON CONFLICT(id) DO UPDATE SET data=excluded.data RETURNING id").bind(JSON.stringify({...await readRun(),status:"awaiting_review",message,lastAgentUpdate:now,nextCheckAt:null}),row.id),
@@ -69,18 +76,25 @@ export async function POST(request: Request) {
       }
       if(["awaiting_user","resume_pending"].includes((await readRun()).status) && row.status!=="pausing")return json({error:"A human takeover is pending. Preserve this checkpoint; wait for the owner and claim the same batch to resume."},409);
       const applied = await appliedTotal();
-      if (body.status === "completed" && applied < row.target && row.status !== "pausing") return json({ error: `Only ${applied} applications are verified; the request target is ${row.target}.` }, 409);
+      if (body.status === "completed" && row.purpose !== "discover" && applied < row.target && row.status !== "pausing") return json({ error: `Only ${applied} applications are verified; the request target is ${row.target}.` }, 409);
       const preferences = await readSetting<Preferences>("preferences");
       const status = row.status === "pausing" ? "cancelled" : body.status!;
-      const keepScheduling = status === "completed" && preferences && applied < preferences.totalLimit;
+      if (row.purpose === "mobile_prepare") {
+        const remaining = await db.prepare("SELECT COUNT(*) n FROM jobs WHERE status='ready_for_review' AND json_extract(data,'$.review.requestId')=?").bind(row.id).first<{n:number}>();
+        if (remaining?.n) return json({error:"Hand off the prepared applications or review/discard them from the paused dashboard before closing."},409);
+      }
+      const keepScheduling = status === "completed" && (row.purpose || "application") === "application" && preferences && applied < preferences.totalLimit;
       const nextRunAt = keepScheduling ? nextScheduledAt(preferences.frequency, new Date()) : null;
       const message = (body.message || (status === "completed" ? "Application batch completed." : "Application worker needs attention.")).slice(0, 1000);
       const result = await db.batch([
+        db.prepare(`UPDATE jobs SET status='blocked',data=json_set(data,'$.status','blocked','$.reason',?),updated_at=?
+          WHERE status='preparing' AND id IN (SELECT value FROM json_each(?))
+          AND EXISTS (SELECT 1 FROM requests WHERE id=? AND worker_id=? AND status IN ('acknowledged','pausing'))`).bind(message, now, row.job_ids || "[]", row.id, body.workerId),
         db.prepare("UPDATE requests SET status=CASE WHEN status='pausing' THEN 'cancelled' ELSE ? END,notes=?,completed_at=? WHERE id=? AND worker_id=? AND status IN ('acknowledged','pausing') RETURNING *").bind(status, message, now, row.id, body.workerId),
         db.prepare("INSERT INTO settings(id,data) SELECT 'schedule', CASE WHEN status='cancelled' THEN ? ELSE ? END FROM requests WHERE id=? ON CONFLICT(id) DO UPDATE SET data=excluded.data").bind(JSON.stringify({enabled:false,paused:true,nextRunAt:null}), JSON.stringify({enabled:Boolean(keepScheduling),paused:status !== "completed",nextRunAt}), row.id),
         db.prepare("INSERT INTO settings(id,data) SELECT 'run', CASE WHEN status='cancelled' THEN ? ELSE ? END FROM requests WHERE id=? ON CONFLICT(id) DO UPDATE SET data=excluded.data").bind(JSON.stringify({...await readRun(),status:"paused",message:"Applications paused.",lastAgentUpdate:now,nextCheckAt:null}), JSON.stringify({...await readRun(),status:status === "cancelled" ? "paused" : status,message,lastAgentUpdate:now,nextCheckAt:nextRunAt}), row.id),
       ]);
-      return json({ request: result[0].results[0], appliedTotal: applied, nextRunAt });
+      return json({ request: result[1].results[0], appliedTotal: applied, nextRunAt });
     }
     const preferences = await readSetting<Preferences>("preferences");
     if (!schedule?.enabled || schedule.paused || !preferences) return json({ request: null, paused: Boolean(schedule?.paused), reason: preferences ? "No active schedule." : "Complete setup first." });
@@ -101,6 +115,9 @@ export async function POST(request: Request) {
     if (!resumed && (!current || current.status !== "queued")) return json({ request: null, reason: current ? "Another request is already active." : "Waiting for the next scheduled batch." });
     // One atomic UPDATE wins across concurrent worker processes. Never reclaim an
     // uncertain application automatically: the original worker must finish it.
+    if (!body.mobileProtocol && current?.purpose && current.purpose !== "application") {
+      return json({ request: null, reason: "This request needs the local Codex worker with mobile support." });
+    }
     const claimed = resumed || await db.prepare("UPDATE requests SET status='acknowledged',worker_id=?,acknowledged_at=?,notes='Claimed by a connected worker.' WHERE id=? AND status='queued' RETURNING *").bind(body.workerId, now, current!.id).first<RequestRow>();
     if (!claimed) return json({ request: null, reason: "The request was claimed by another worker." });
     schedule = await readSetting<Schedule>("schedule");
@@ -113,6 +130,7 @@ export async function POST(request: Request) {
     if (!ready) return json({ request: publicRequest(claimed), paused: true });
     const resume = await readSetting<ResumeData>("resume");
     const rows = await db.prepare("SELECT data FROM jobs ORDER BY updated_at DESC").all<{data: string}>();
-    return json({ request: publicRequest(claimed), resumeContext, preferences, submissionInstructions:submissionInstructions(preferences), searchInstructions: sourceSearchInstructions(preferences.searchPortals, preferences.sourceStrategy), salaryInstructions: salarySearchInstructions(preferences), resume, jobs: rows.results.map(row => JSON.parse(row.data)), run });
+    const effectivePreferences = claimed.purpose === "mobile_prepare" ? { ...preferences, submissionMode: "manual_review" as const } : preferences;
+    return json({ request: publicRequest(claimed), resumeContext, preferences: effectivePreferences, submissionInstructions:submissionInstructions(effectivePreferences), searchInstructions: sourceSearchInstructions(preferences.searchPortals, preferences.sourceStrategy), salaryInstructions: salarySearchInstructions(preferences), resume, jobs: rows.results.map(row => JSON.parse(row.data)), run });
   } catch (error) { if (error instanceof SyntaxError) return json({ error: "Invalid JSON." }, 400); return failure(error); }
 }

@@ -67,3 +67,8 @@ next-env.d.ts
 
 # Worker applicant data, plans, logs and confirmation proofs
 /.private/
+
+# Xcode user settings and local build products
+/ios/**/xcuserdata/
+*.xcuserstate
+/ios/DerivedData/

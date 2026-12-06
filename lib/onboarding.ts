@@ -3,7 +3,8 @@ import { readRun } from "@/lib/server";
 import { remainingBatch, type Preferences } from "@/lib/onboarding-core";
 export interface ResumeData { id: string; fileName: string; mimeType: string; size: number; uploadedAt: string; textLength: number; text: string; base64: string; }
 export interface Schedule { enabled: boolean; paused: boolean; nextRunAt: string | null; }
-export interface RequestRow { id: string; count: number; status: string; created_at: string; acknowledged_at: string | null; notes: string | null; target: number; base_total: number; worker_id: string | null; completed_at: string | null; }
+export type RequestPurpose = "application" | "discover" | "mobile_prepare";
+export interface RequestRow { id: string; count: number; status: string; created_at: string; acknowledged_at: string | null; notes: string | null; target: number; base_total: number; worker_id: string | null; completed_at: string | null; purpose?: RequestPurpose; job_ids?: string | null; }
 export async function readSetting<T>(id: string): Promise<T | null> {
   const row = await getRawDb().prepare("SELECT data FROM settings WHERE id = ?").bind(id).first<{data: string}>();
   return row ? JSON.parse(row.data) as T : null;
@@ -25,7 +26,7 @@ export async function setupData() {
   return { configured: Boolean(resume && preferences), resume: resume ? metadata : null, analysis, preferences, worker: workerStale ? { ...worker, status: "offline" } : worker || { status: "not_connected", lastSeenAt: null }, schedule, run };
 }
 export function publicRequest(row: RequestRow) {
-  return { id: row.id, count: row.count, status: row.status, createdAt: row.created_at, acknowledgedAt: row.acknowledged_at, notes: row.notes, target: row.target, baseTotal: row.base_total, workerId: row.worker_id, completedAt: row.completed_at };
+  return { id: row.id, count: row.count, status: row.status, createdAt: row.created_at, acknowledgedAt: row.acknowledged_at, notes: row.notes, target: row.target, baseTotal: row.base_total, workerId: row.worker_id, completedAt: row.completed_at, purpose: row.purpose || "application", jobIds: JSON.parse(row.job_ids || "[]") as string[] };
 }
 export async function activeRequest() {
   return getRawDb().prepare("SELECT * FROM requests WHERE status IN ('queued','acknowledged','pausing') LIMIT 1").first<RequestRow>();

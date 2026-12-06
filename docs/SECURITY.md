@@ -43,6 +43,23 @@ filesystem, login, or approval controls. Stop at required facts the owner has no
 provided, sensitive or binding actions needing confirmation, and human-only
 challenges. Inspect uncertain submissions before retrying to prevent duplicates.
 
+## iPhone companion
+
+Keep the desktop tracker and phone bridge bound to loopback. Use trusted HTTPS
+over an owner-private network to reach the bridge. Configure the network to allow
+only your devices. The bridge checks a random pairing key from macOS Keychain,
+limits requests to specific mobile actions, and does not forward pairing headers
+or browser cookies to the tracker. The iPhone stores its pairing in
+`kSecAttrAccessibleWhenUnlockedThisDeviceOnly` and rejects redirects from the bridge.
+Only Debug simulator builds accept loopback HTTP.
+
+Keep the Mac tracker under the same OS user as its worker and bridge. The server
+is single owner and users with local access to its loopback port are within its
+trust boundary. Codex owns its Keychain authentication. The bridge does not
+export it. Interview generation passes the job description and relevant profile
+evidence to signed-in Codex and caches the resulting plan in the owner's D1
+database. The employer browser uses its own account session independently.
+
 ## Reporting issues
 
 For a private copy, report issues to its maintainer through a private channel.
