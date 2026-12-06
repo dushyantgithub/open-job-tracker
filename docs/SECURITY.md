@@ -45,7 +45,14 @@ challenges. Inspect uncertain submissions before retrying to prevent duplicates.
 
 ## iPhone companion
 
-Keep the desktop tracker and phone bridge bound to loopback. Use trusted HTTPS
+The standalone iPhone workspace keeps its resume, profile, drafts, receipts
+and prep plans in a protected app directory excluded from device backups.
+Public job-board reads send no applicant information. The app can fill
+identified contact fields and attach the saved resume only when the owner
+asks it to on a supported employer form. The employer owns the submission
+action. An optional ChatGPT prompt is reviewed by the owner before sharing.
+
+For the optional Mac workspace, keep the desktop tracker and phone bridge bound to loopback. Use trusted HTTPS
 over an owner-private network to reach the bridge. Configure the network to allow
 only your devices. The bridge checks a random pairing key from macOS Keychain,
 limits requests to specific mobile actions, and does not forward pairing headers

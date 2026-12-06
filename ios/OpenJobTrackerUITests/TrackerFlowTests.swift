@@ -1,15 +1,29 @@
 import XCTest
 
 final class TrackerFlowTests: XCTestCase {
+    func testIPhoneResumePickerOpensWithoutConnectingToMac() {
+        let app = XCUIApplication()
+        app.launch()
+        app.tabBars.buttons["Settings"].tap()
+        let upload = app.buttons["uploadPhoneResume"]
+        XCTAssertTrue(upload.waitForExistence(timeout:8))
+        upload.tap()
+        let cancel = app.buttons["Cancel"].firstMatch
+        let open = app.navigationBars.buttons["Open"].firstMatch
+        let names = app.navigationBars.matching(NSPredicate(format:"identifier IN %@", ["Browse","Recents","Files"]))
+        XCTAssertTrue(cancel.waitForExistence(timeout:8) || open.exists || names.firstMatch.exists,
+            "The native Files picker should open from iPhone Settings.")
+    }
+
     func testFilteredQueueAndManualReceipt() {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launch()
 
-        if app.tabBars.buttons["Settings"].exists {
-            app.tabBars.buttons["Settings"].tap()
-            app.buttons["Disconnect"].tap()
-        }
+        app.tabBars.buttons["Settings"].tap()
+        let workspace = app.buttons["Mac Workspace"]
+        if !workspace.isHittable { app.swipeUp() }
+        workspace.tap()
 
         let address = app.textFields["bridgeAddress"]
         XCTAssertTrue(address.waitForExistence(timeout: 10))
@@ -61,6 +75,9 @@ final class TrackerFlowTests: XCTestCase {
         app.buttons["Generate Interview Plan"].tap()
         XCTAssertTrue(app.staticTexts["How would you operate a reliable service?"].waitForExistence(timeout: 10))
         app.tabBars.buttons["Settings"].tap()
-        app.buttons["Disconnect"].tap()
+        if app.navigationBars["Mac Workspace"].exists {
+            app.navigationBars.buttons.firstMatch.tap()
+        }
+        app.buttons["Use iPhone Workspace"].tap()
     }
 }

@@ -94,9 +94,37 @@ working database with another user's data or a demo seed.
 
 ## iPhone setup
 
-The SwiftUI app uses the same resume, search preferences and application ledger as
-the desktop tracker. Each person sets up their own macOS host, private database,
-Codex sign-in and phone pairing. The iPhone project requires Xcode and iOS 17+.
+The iPhone app defaults to its own workspace. Once installed, resume setup,
+discovery, draft review, confirmed submissions and interview prep work with the
+Mac off. A private iPhone workspace is separate from the desktop tracker.
+
+1. Open the app and choose **Settings → Upload Resume**. Select a text PDF, TXT,
+   or Markdown file under 1 MiB from Files. Review **Edit iPhone Profile** to set
+   your target roles, preferred locations and optional contact fields.
+2. Use **Settings → Employer job boards** to keep or add public Greenhouse or
+   Lever boards. **Find Jobs** reads those boards and matches titles, locations
+   and relevant experience. Discovery needs internet access.
+3. Use **Apply** or **Apply All** to make phone drafts. Open a draft's employer
+   form, then use **Fill Profile & Resume** on supported forms. Review the actual
+   fields and complete anything missing. **Check Form** checks visible required
+   fields and the resume attachment in the current session. You submit on the
+   employer form yourself and record the employer’s confirmation afterward.
+4. For a submitted job, **Prepare for a Job** makes an on-device practice guide.
+   **Prepare with ChatGPT** opens a prompt you can review and copy into your
+   ChatGPT app or browser. Paste ChatGPT’s JSON reply back into Job Tracker to
+   save it. This handoff works with your own ChatGPT sign-in. [Direct mobile
+   sign-in](https://developers.openai.com/siwc/native-mobile) uses an approved
+   OAuth client and registered Universal Link.
+
+Open `ios/OpenJobTracker.xcodeproj` to build and install on iOS 17+.
+For a physical iPhone, select your Apple development team in Xcode’s
+Signing & Capabilities. Installation may use the Mac; normal use does not.
+
+### Optional Mac workspace
+
+Choose **Settings → Mac Workspace** only when you want to use the desktop
+tracker’s ledger and its Codex worker. Pairing is separate from iPhone setup.
+Use **Use iPhone Workspace** to return to the standalone workspace.
 
 1. Follow **Local setup** above, including `npm run db:migrate`. Keep the tracker
    on loopback. Upload your resume and save your profile on desktop. If desktop
@@ -162,9 +190,9 @@ by the mobile bridge. This setup uses the local CLI sign-in. OpenAI also
 [documents a separate sign-in preview for eligible open-source clients](https://developers.openai.com/siwc/token-sharing-open-source).
 [OpenAI usage and billing guide](https://help.openai.com/en/articles/20001275-chatgpt-work-and-codex).
 
-For a simulator test with synthetic data, run `node tests/ios-fixture.mjs` in
-one terminal and run the OpenJobTracker scheme's UI tests in Xcode. Use a
-disposable simulator or remove its fixture pairing afterward.
+The OpenJobTracker scheme includes standalone tests with synthetic data and
+an optional Mac workspace UI test. For the latter, run `node tests/ios-fixture.mjs`
+first. Use a disposable simulator or forget its fixture pairing afterward.
 
 ## First run
 

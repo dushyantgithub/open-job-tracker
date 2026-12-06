@@ -12,12 +12,33 @@ final class TrackerModel: ObservableObject {
     @Published private(set) var state: TrackerState?
     @Published private(set) var connected = false
     @Published private(set) var busy = false
+    @Published private(set) var phone: PhoneWorkspace
     @Published var error: String?
     private var api = Pairing.load().map(TrackerAPI.init)
-    var address: String { api?.pairing.origin.absoluteString ?? "" }
+    private var phoneLoaded = false
     private var checked = 0
+    private var forms: [String: EmployerForm] = [:]
+    private var ready: Set<String> = []
+    private static let workspaceKey = "UseMacWorkspace"
+    var address: String { api?.pairing.origin.absoluteString ?? "" }
+    var macPaired: Bool { api != nil }
 
-    init() { connected = api != nil }
+    init() {
+        phone = PhoneWorkspace()
+        loadPhone()
+        connected = api != nil && UserDefaults.standard.bool(forKey:Self.workspaceKey)
+        if connected { state = nil }
+    }
+
+    private func loadPhone() {
+        do {
+            phone = try PhoneStorage.load()
+            phoneLoaded = true
+        } catch {
+            self.error = "Couldn’t open your saved iPhone workspace. Unlock your iPhone and try again."
+        }
+        state = phone.state(ready:ready)
+    }
 
     func connect(address: String, key: String) async -> Bool {
         guard !busy else { return false }
@@ -26,30 +47,44 @@ final class TrackerModel: ObservableObject {
         do {
             let pairing = try Pairing(address: address, key: key)
             let candidate = TrackerAPI(pairing: pairing)
-            let state = try await candidate.state()
+            let latest = try await candidate.state()
             try pairing.save()
             checked += 1
             api = candidate
-            self.state = state
+            state = latest
             connected = true
+            UserDefaults.standard.set(true,forKey:Self.workspaceKey)
             error = nil
             return true
         } catch { self.error = error.localizedDescription; return false }
     }
 
-    func disconnect() {
+    func switchToPhone() {
+        checked += 1
+        connected = false
+        UserDefaults.standard.set(false,forKey:Self.workspaceKey)
+        if !phoneLoaded { loadPhone() }
+        state = phone.state(ready:ready)
+    }
+
+    func switchToMac() async -> Bool {
+        guard let api else { return false }
+        return await connect(address:api.pairing.origin.absoluteString,key:api.pairing.key)
+    }
+
+    func forgetMac() {
         do {
             try Pairing.remove()
-            checked += 1
-            state = nil
             api = nil
-            connected = false
-            error = nil
+            switchToPhone()
         } catch { self.error = error.localizedDescription }
     }
 
     func refresh(showError: Bool = true) async {
-        guard let api else { return }
+        guard connected, let api else {
+            if !phoneLoaded { loadPhone() }
+            return
+        }
         checked += 1
         let request = checked
         do {
@@ -60,26 +95,152 @@ final class TrackerModel: ObservableObject {
         }
     }
 
+    private func updatePhone(_ change: (inout PhoneWorkspace) throws -> Void) throws {
+        if !phoneLoaded { loadPhone() }
+        guard phoneLoaded else { throw TrackerError.message("Your iPhone workspace could not be opened.") }
+        var updated = phone
+        try change(&updated)
+        try PhoneStorage.save(updated)
+        phone = updated
+        if !connected { state = phone.state(ready:ready) }
+    }
+
     @discardableResult
-    func send(_ action: TrackerAPI.Action, path: String = "api/mobile") async -> Bool {
-        guard let api, !busy else { return false }
+    func saveProfile(_ profile: PhoneProfile) -> Bool {
+        do { try updatePhone { $0.profile = profile }; return true }
+        catch { self.error = error.localizedDescription; return false }
+    }
+
+    func importResume(_ url: URL) async {
+        guard !busy else { return }
         busy = true
         defer { busy = false }
         do {
-            let _: TrackerAPI.Acknowledgement = try await api.call(path, action)
-            await refresh()
+            let resume = try await Task.detached(priority:.userInitiated) {
+                try PhoneResume.read(url:url)
+            }.value
+            try updatePhone { workspace in
+                workspace.resume = resume
+                if workspace.profile.targetRoles.isEmpty {
+                    workspace.profile.roles = resume.suggestedRoles.joined(separator:", ")
+                }
+            }
+        } catch { self.error = error.localizedDescription }
+    }
+
+    func addBoard(company: String, address: String) -> Bool {
+        do {
+            let board = try EmployerBoard(company:company,address:address)
+            try updatePhone { workspace in
+                guard !workspace.boards.contains(where:{ $0.id == board.id }) else { throw TrackerError.message("This board is already on your list.") }
+                guard workspace.boards.count < 12 else { throw TrackerError.message("Choose up to 12 boards.") }
+                workspace.boards.append(board)
+            }
+            return true
+        } catch { self.error = error.localizedDescription; return false }
+    }
+
+    func removeBoard(_ board: EmployerBoard) {
+        do {
+            try updatePhone {
+                $0.boards.removeAll { $0.id == board.id }
+                $0.jobs.removeAll { $0.sourceID == board.id && $0.status == "discovered" }
+            }
+        } catch { self.error = error.localizedDescription }
+    }
+
+    private func discover() async throws {
+        guard let resume = phone.resume, !phone.profile.targetRoles.isEmpty else {
+            throw TrackerError.message("Add a resume and target roles in Settings first.")
+        }
+        guard !phone.boards.isEmpty else { throw TrackerError.message("Add at least one employer board in Settings.") }
+        let searched = await BoardSearch.search(profile:phone.profile,resume:resume,boards:phone.boards)
+        try updatePhone {
+            let keep = Set($0.boards.map(\.id))
+            $0.merge(searched.jobs.filter { keep.contains($0.sourceID ?? "") },searched:searched.searched.intersection(keep))
+            let count = $0.jobs.filter { $0.status == "discovered" }.count
+            let unavailable = searched.unavailable.isEmpty ? "" : " Couldn’t check: \(searched.unavailable.joined(separator:", "))."
+            $0.lastMessage = "\(count) available matches.\(unavailable)"
+        }
+    }
+
+    @discardableResult
+    func send(_ action: TrackerAPI.Action, path: String = "api/mobile") async -> Bool {
+        guard !busy else { return false }
+        busy = true
+        defer { busy = false }
+        do {
+            if connected, let api {
+                let _: TrackerAPI.Acknowledgement = try await api.call(path, action)
+                await refresh()
+            } else {
+                switch action.action {
+                case "discover":
+                    try await discover()
+                case "mobile_prepare":
+                    try updatePhone { try $0.queue(action.jobIds ?? []) }
+                case "record_submission":
+                    let id = action.id ?? ""
+                    try updatePhone {
+                        try $0.record(id,receipt:action.confirmation ?? "",at:action.appliedAt.flatMap(parseDate),attested:action.confirmedByUser == true)
+                    }
+                    forms[id] = nil
+                    ready.remove(id)
+                case "discard":
+                    let id = action.id ?? ""
+                    try updatePhone { try $0.discard(id) }
+                    forms[id] = nil
+                    ready.remove(id)
+                default:
+                    throw TrackerError.message("This action is unavailable in the iPhone workspace.")
+                }
+            }
             return true
         } catch {
-            let message = error.localizedDescription
-            await refresh(showError: false)
-            self.error = message
+            self.error = error.localizedDescription
             return false
         }
     }
 
+    func employerForm(_ job: Job) -> EmployerForm {
+        if let existing = forms[job.id] { return existing }
+        let form = EmployerForm(job:job, board:phone.boards.first { $0.id == job.sourceID }) { [weak self] isReady in
+            guard let self else { return }
+            if isReady { self.ready.insert(job.id) } else { self.ready.remove(job.id) }
+            if !self.connected { self.state = self.phone.state(ready:self.ready) }
+        }
+        // Keep ready checks tied to a retained, live form. Closing the app clears them.
+        if forms.count >= 4, let first = forms.keys.first {
+            forms.removeValue(forKey:first)
+            ready.remove(first)
+            state = phone.state(ready:ready)
+        }
+        forms[job.id] = form
+        return form
+    }
+
     func interview(_ job: Job, description: String) async throws -> InterviewPlan {
-        guard let api else { throw TrackerError.message("Pair with your private bridge first.") }
-        return try await api.call("api/interview", .init(id:job.id, description:description.isEmpty ? nil : description))
+        if connected, let api {
+            return try await api.call("api/interview", .init(id:job.id, description:description.isEmpty ? nil : description))
+        }
+        if let plan = phone.interviews[job.id], description.isEmpty || plan.description == description { return plan }
+        let jd = description.isEmpty ? job.jobDescription ?? "" : description
+        guard let resume = phone.resume else { throw TrackerError.message("Add your resume first.") }
+        let plan = try PhoneInterview.make(job:job,description:jd,resume:resume.text)
+        try updatePhone { $0.interviews[job.id] = plan }
+        return plan
+    }
+
+    func interviewPrompt(_ job: Job, description: String) throws -> String {
+        guard let resume = phone.resume else { throw TrackerError.message("Add your resume first.") }
+        return try PhoneInterview.prompt(job:job,description:description,resume:resume.text,roles:phone.profile.targetRoles)
+    }
+
+    func importInterview(_ job: Job, description: String, text: String) throws -> InterviewPlan {
+        guard let resume = phone.resume else { throw TrackerError.message("Add your resume first.") }
+        let plan = try PhoneInterview.parse(text,description:description,resume:resume.text)
+        try updatePhone { $0.interviews[job.id] = plan }
+        return plan
     }
 }
 
@@ -90,91 +251,36 @@ struct TrackerView: View {
     @State private var tab: Tab = .found
 
     var body: some View {
-        Group {
-            if model.connected {
-                TabView(selection: $tab) {
-                    NavigationStack { FoundView(model: model) }
-                        .tabItem { Label("Found Jobs", systemImage: "magnifyingglass") }.tag(Tab.found)
-                    NavigationStack { JobList(model: model, kind: .pending) }
-                        .tabItem { Label("Review", systemImage: "tray.full") }.tag(Tab.pending)
-                    NavigationStack { JobList(model: model, kind: .submitted) }
-                        .tabItem { Label("Submitted", systemImage: "checkmark.circle") }.tag(Tab.submitted)
-                    NavigationStack { JobList(model: model, kind: .prepare) }
-                        .tabItem { Label("Prepare", systemImage: "book") }.tag(Tab.prepare)
-                    NavigationStack { SettingsView(model: model) { tab = .found } }
-                        .tabItem { Label("Settings", systemImage: "gearshape") }.tag(Tab.settings)
-                }
-            } else {
-                NavigationStack { SettingsView(model: model) { tab = .found } }
-            }
+        TabView(selection: $tab) {
+            NavigationStack { FoundView(model:model, openSettings:{ tab = .settings }) }
+                .tabItem { Label("Found Jobs", systemImage:"magnifyingglass") }.tag(Tab.found)
+            NavigationStack { JobList(model:model,kind:.pending) }
+                .tabItem { Label("Review",systemImage:"tray.full") }.tag(Tab.pending)
+            NavigationStack { JobList(model:model,kind:.submitted) }
+                .tabItem { Label("Submitted",systemImage:"checkmark.circle") }.tag(Tab.submitted)
+            NavigationStack { JobList(model:model,kind:.prepare) }
+                .tabItem { Label("Prepare",systemImage:"book") }.tag(Tab.prepare)
+            NavigationStack { SettingsView(model:model) { tab = .found } }
+                .tabItem { Label("Settings",systemImage:"gearshape") }.tag(Tab.settings)
         }
         .tint(.trackerAccent)
-        .task(id: PollingKey(connected: model.connected, active: scenePhase == .active)) {
-            guard model.connected, scenePhase == .active else { return }
+        .task(id: PollingKey(connected:model.connected,active:scenePhase == .active)) {
+            guard scenePhase == .active else { return }
             await model.refresh()
+            guard model.connected else { return }
             while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(7)) } catch { return }
-                if !model.busy { await model.refresh(showError: false) }
+                do { try await Task.sleep(for:.seconds(7)) } catch { return }
+                if !model.busy { await model.refresh(showError:false) }
             }
         }
-        .alert("Job Tracker", isPresented: Binding(
-            get: { model.error != nil }, set: { if !$0 { model.error = nil } }
+        .alert("Job Tracker", isPresented:Binding(
+            get:{ model.error != nil },set:{ if !$0 { model.error = nil } }
         )) {
-            Button("OK", role: .cancel) { model.error = nil }
+            Button("OK",role:.cancel) { model.error = nil }
         } message: { Text(model.error ?? "") }
     }
 
     private struct PollingKey: Equatable { let connected: Bool; let active: Bool }
-}
-
-struct SettingsView: View {
-    @ObservedObject var model: TrackerModel
-    var onConnect: () -> Void
-    @State private var address = ""
-    @State private var key = ""
-    @FocusState private var focus: Field?
-    private enum Field { case address, key }
-
-    var body: some View {
-        Form {
-            Section("Private bridge") {
-                TextField("HTTPS address", text: $address)
-                    .textContentType(.URL).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    .focused($focus, equals:.address)
-                    .accessibilityIdentifier("bridgeAddress")
-                SecureField("Pairing key", text: $key)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    .focused($focus, equals:.key)
-                    .accessibilityIdentifier("bridgeKey")
-                Button(model.connected ? "Update Connection" : "Connect") {
-                    focus = nil
-                    Task {
-                        if await model.connect(address: address, key: key.trimmingCharacters(in: .whitespacesAndNewlines)) {
-                            key = ""
-                            onConnect()
-                        }
-                    }
-                }
-                .disabled(address.isEmpty || key.isEmpty || model.busy)
-                if model.connected {
-                    Button("Disconnect", role: .destructive) { model.disconnect(); key = "" }
-                        .disabled(model.busy)
-                }
-            }
-            if let profile = model.state?.profile {
-                Section("Search profile") {
-                    LabeledContent("Resume", value: profile.resumeName ?? "Add on desktop")
-                    if !profile.roles.isEmpty { LabeledContent("Roles", value: profile.roles.joined(separator: ", ")) }
-                    if !profile.locations.isEmpty { LabeledContent("Regions", value: profile.locations.joined(separator: ", ")) }
-                    if !profile.sources.isEmpty { LabeledContent("Sources", value: profile.sources.joined(separator: ", ")) }
-                    Text("Edit your resume and search preferences in the desktop tracker.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-            }
-        }
-        .navigationTitle("Open Job Tracker")
-        .onAppear { if address.isEmpty { address = model.address } }
-    }
 }
 
 struct JobRow: View {

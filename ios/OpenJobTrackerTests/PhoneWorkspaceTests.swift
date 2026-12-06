@@ -1,0 +1,113 @@
+import XCTest
+import WebKit
+import UIKit
+@testable import OpenJobTracker
+
+final class PhoneWorkspaceTests: XCTestCase {
+    private let resumeText = "Backend engineer experienced with PostgreSQL reliability and data-intensive systems. Built resilient APIs using Django and PostgreSQL. Designed a queue processing service and documented operational tradeoffs."
+
+    func testPhoneImportsPDFAndTextWithoutBridge() throws {
+        let text = try PhoneResume.parse(filename:"resume.txt",bytes:Data(resumeText.utf8))
+        XCTAssertEqual(text.text,resumeText)
+        XCTAssertTrue(text.suggestedRoles.contains("Backend Engineer"))
+        let pdf = UIGraphicsPDFRenderer(bounds:CGRect(x:0,y:0,width:650,height:700)).pdfData { context in
+            context.beginPage()
+            NSAttributedString(string:resumeText,attributes:[.font:UIFont.systemFont(ofSize:14)])
+                .draw(in:CGRect(x:20,y:20,width:610,height:630))
+        }
+        let extracted = try PhoneResume.parse(filename:"resume.pdf",bytes:pdf)
+        XCTAssertTrue(extracted.text.contains("PostgreSQL"))
+        XCTAssertThrowsError(try PhoneResume.parse(filename:"scan.pdf",bytes:Data("invalid".utf8)))
+        XCTAssertThrowsError(try PhoneResume.parse(filename:"large.txt",bytes:Data(count:1_048_577)))
+    }
+
+    func testVerifiedPostingsAreDeduplicatedAndUntrustedApplicationLinksRejected() throws {
+        let source = try EmployerBoard(company:"Synthetic",address:"https://job-boards.greenhouse.io/fixture")
+        let feed = """
+        {"jobs":[
+          {"id":1,"title":"Backend Engineer","absolute_url":"https://boards.greenhouse.io/fixture/jobs/1?utm_source=test","content":"&lt;p&gt;Maintain API services.&lt;/p&gt;","location":{"name":"Bengaluru"}},
+          {"id":2,"title":"Impostor","absolute_url":"https://example.invalid/fixture/jobs/2"},
+          {"id":3,"title":"Other board","absolute_url":"https://job-boards.greenhouse.io/other/jobs/3"}
+        ]}
+        """
+        let jobs = try BoardSearch.decode(Data(feed.utf8),board:source)
+        XCTAssertEqual(jobs.map(\.title),["Backend Engineer"])
+        XCTAssertEqual(jobs.first?.jobDescription,"Maintain API services.")
+        XCTAssertEqual(jobs.first?.jobUrl?.absoluteString,"https://job-boards.greenhouse.io/fixture/jobs/1")
+        XCTAssertThrowsError(try EmployerBoard(company:"Bad",address:"https://boards.greenhouse.io.example.invalid/fixture"))
+    }
+
+    func testQueueReceiptAndPersistenceWithoutNetwork() throws {
+        var phone = PhoneWorkspace()
+        phone.resume = try PhoneResume.parse(filename:"resume.md",bytes:Data(resumeText.utf8))
+        phone.profile.roles = "Backend Engineer"
+        let one = Job(id:"first",title:"API Engineer",company:"Fixture",jobUrl:URL(string:"https://job-boards.greenhouse.io/example/jobs/41"))
+        let duplicate = Job(id:"copy",title:"Duplicate",company:"Fixture",jobUrl:URL(string:"https://boards.greenhouse.io/example/jobs/41?utm_source=duplicate"))
+        phone.merge([one,duplicate],searched:[])
+        XCTAssertEqual(phone.state().found.map(\.id),["first"])
+        try phone.queue(["first"])
+        try phone.queue(["first"])
+        XCTAssertTrue(phone.state().found.isEmpty)
+        XCTAssertEqual(phone.state().pending[0].status,"preparing")
+        XCTAssertEqual(phone.state(ready:["first"]).pending[0].status,"ready_for_review")
+        XCTAssertThrowsError(try phone.record("first",receipt:"",at:Date(),attested:true))
+        XCTAssertThrowsError(try phone.record("first",receipt:"Employer test receipt",at:Date(),attested:false))
+        try phone.record("first",receipt:"Synthetic receipt A1",at:Date(),attested:true)
+        try phone.record("first",receipt:"Synthetic retry",at:Date(),attested:true)
+        XCTAssertEqual(phone.submitted.map(\.confirmation),["Synthetic receipt A1"])
+        phone.merge([duplicate],searched:[])
+        XCTAssertTrue(phone.state().found.isEmpty)
+        let restored = try JSONDecoder().decode(PhoneWorkspace.self,from:JSONEncoder().encode(phone))
+        XCTAssertEqual(restored.submitted.count,1)
+        XCTAssertEqual(restored.resume?.bytes,phone.resume?.bytes)
+    }
+
+    func testChatGPTHandoffValidatesResumeQuotes() throws {
+        let job = Job(id:"a",title:"Backend Engineer",company:"Fixture")
+        let description = "Design resilient APIs using PostgreSQL. Implement robust data ingestion and manage operational tradeoffs."
+        let original = try PhoneInterview.make(job:job,description:description,resume:resumeText)
+        XCTAssertTrue(original.questions.contains { !$0.resumeEvidence.isEmpty })
+        let prompt = try PhoneInterview.prompt(job:job,description:description,resume:resumeText + "\nPrivate candidate@example.invalid",roles:["Backend Engineer"])
+        XCTAssertTrue(prompt.contains("Design resilient APIs using PostgreSQL."))
+        XCTAssertFalse(prompt.contains("candidate@example.invalid"))
+        let copies = (1...4).map { _ in InterviewPlan.Question(question:"A fixture question",sampleAnswer:"I built resilient APIs.",resumeEvidence:"Built resilient APIs using Django and PostgreSQL.") }
+        let good = InterviewPlan(description:description,questions:copies,gaps:original.gaps,plan:original.plan)
+        let json = String(decoding:try JSONEncoder().encode(good),as:UTF8.self)
+        XCTAssertEqual(try PhoneInterview.parse(json,description:description,resume:resumeText).questions.count,4)
+        XCTAssertThrowsError(try PhoneInterview.parse(json.replacingOccurrences(of:"Django",with:"invented tool"),description:description,resume:resumeText))
+    }
+
+    @MainActor
+    func testActualFormFillsOnlyApprovedValuesAndNeverSubmits() async throws {
+        final class Loaded: NSObject, WKNavigationDelegate {
+            var expectation: XCTestExpectation
+            init(_ expectation: XCTestExpectation) { self.expectation = expectation }
+            func webView(_ webView:WKWebView,didFinish navigation:WKNavigation!) { expectation.fulfill() }
+        }
+        let ready = expectation(description:"Synthetic employer page loaded")
+        let delegate = Loaded(ready)
+        let browser = WKWebView()
+        browser.navigationDelegate = delegate
+        browser.loadHTMLString("""
+        <form onsubmit="event.preventDefault(); window.submissions += 1;">
+          <input name="first_name" required>
+          <input name="email" type="email" required>
+          <input name="authorization" required>
+          <input name="resume" type="file" required>
+          <button type="submit">Submit test application</button>
+        </form><script>window.submissions = 0;</script>
+        """, baseURL:nil)
+        await fulfillment(of:[ready],timeout:10)
+        let origin = try await browser.evaluateJavaScript("location.origin") as? String ?? ""
+        let path = (try await browser.evaluateJavaScript("location.pathname") as? String ?? "").trimmingCharacters(in:CharacterSet(charactersIn:"/"))
+        let result = try await browser.callAsyncJavaScript(EmployerForm.formScript,arguments:[
+            "expectedOrigin":origin,"expectedPath":path,"fill":true,"answers":["first_name":"Fixture","email":"tester@example.invalid"],
+            "documentFile":["data":Data("synthetic".utf8).base64EncodedString(),"name":"fixture.txt","type":"text/plain"],
+        ],in:nil,contentWorld:.defaultClient) as? [String:Any]
+        XCTAssertEqual(result?["attached"] as? Bool,true)
+        XCTAssertEqual(result?["missing"] as? Int,1)
+        let inspected = try await browser.evaluateJavaScript("[document.forms[0].elements.first_name.value, document.forms[0].elements.authorization.value, String(window.submissions)]") as? [String]
+        XCTAssertEqual(inspected,["Fixture","","0"])
+        withExtendedLifetime(delegate) {}
+    }
+}

@@ -1,7 +1,9 @@
 import SwiftUI
+import UIKit
 
 struct FoundView: View {
     @ObservedObject var model: TrackerModel
+    var openSettings: () -> Void
     @State private var query = ""
     @State private var place = ""
     @State private var source = ""
@@ -39,9 +41,9 @@ struct FoundView: View {
                 }
                 Section {
                     if state.profile.resumeName == nil || state.profile.roles.isEmpty {
-                        Text("Set up your resume and search preferences on desktop.").foregroundStyle(.secondary)
+                        Button("Add Resume or Edit Profile",systemImage:"person.crop.circle") { openSettings() }
                     }
-                    if state.active != nil || state.run.status == "blocked" {
+                    if state.active != nil || state.run.status == "blocked" || (!model.connected && !state.run.message.isEmpty) {
                         Text(state.run.message).font(.footnote).foregroundStyle(.secondary)
                     }
                     Button("Find Jobs", systemImage: "magnifyingglass") {
@@ -145,7 +147,7 @@ struct JobList: View {
                         if kind == .prepare { InterviewView(model:model,job:job) }
                         else { JobDetail(model:model, initial:job, mode:kind == .pending ? .pending : .submitted) }
                     } label: {
-                        JobRow(job:job, status:kind == .pending ? reviewStatus(job, state:state) : nil)
+                        JobRow(job:job, status:kind == .pending ? reviewStatus(job, state:state, phoneOnly:!model.connected) : nil)
                     }
                 }
             } else {
@@ -166,7 +168,8 @@ struct JobList: View {
     }
 }
 
-private func reviewStatus(_ job: Job, state: TrackerState) -> String {
+private func reviewStatus(_ job: Job, state: TrackerState, phoneOnly: Bool = false) -> String {
+    if phoneOnly { return job.status == "ready_for_review" ? "Pending Submit" : "Draft" }
     if job.status == "blocked" { return "Needs attention" }
     if let review = job.review, state.reviewing(job) {
         if review.expired { return "Draft expired" }
@@ -185,6 +188,8 @@ struct JobDetail: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showReceipt = false
     @State private var showDiscard = false
+    @State private var showEmployer = false
+    @State private var employerForm: EmployerForm?
 
     private var liveJob: Job? {
         guard let state = model.state else { return nil }
@@ -211,7 +216,17 @@ struct JobDetail: View {
             }
             if mode == .pending, let state = model.state, state.pending.contains(where: {$0.id == job.id}) {
                 Section("Application") {
-                    Text(reviewStatus(job,state:state)).font(.headline)
+                    Text(reviewStatus(job,state:state,phoneOnly:!model.connected)).font(.headline)
+                    if !model.connected {
+                        Button("Open Employer Form",systemImage:"arrow.up.right.square") {
+                            employerForm = model.employerForm(job)
+                            showEmployer = true
+                        }
+                        Text("Review and edit the employer’s actual fields. Use Fill Profile & Resume on supported forms, then submit yourself.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                        Button("Record Employer Confirmation") { showReceipt = true }.disabled(model.busy)
+                        Button("Discard Draft",role:.destructive) { showDiscard = true }.disabled(model.busy)
+                    }
                     if let reason = job.reason { Text(reason).foregroundStyle(.secondary) }
                     if job.status == "blocked" {
                         Button("Retry Preparation") {
@@ -248,6 +263,11 @@ struct JobDetail: View {
         .navigationTitle("Job Details").navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented:$showReceipt) {
             NavigationStack { ReceiptView(model:model, job:job) }
+        }
+        .sheet(isPresented:$showEmployer) {
+            if let employerForm {
+                EmployerReviewView(form:employerForm,profile:model.phone.profile,resume:model.phone.resume)
+            }
         }
         .confirmationDialog("Discard this draft?",isPresented:$showDiscard,titleVisibility:.visible) {
             Button("Discard Draft",role:.destructive) {
@@ -318,6 +338,14 @@ struct InterviewView: View {
     @State private var results: InterviewPlan?
     @State private var task: Task<Void, Never>?
     @State private var error: String?
+    @State private var showChatGPT = false
+    @State private var prompt = ""
+    @State private var pastedPlan = ""
+    @State private var chatError: String?
+
+    private var interviewDescription: String {
+        results?.description ?? job.jobDescription ?? description.trimmed
+    }
 
     var body: some View {
         List {
@@ -332,7 +360,7 @@ struct InterviewView: View {
                     TextField("Paste the job description",text:$description,axis:.vertical).lineLimit(4...10)
                 }
                 if let error { Text(error).foregroundStyle(.red) }
-                if task != nil { ProgressView("Generating with Codex…") }
+                if task != nil { ProgressView(model.connected ? "Generating with Codex…" : "Building your practice plan…") }
                 if results == nil {
                     Button("Generate Interview Plan",systemImage:"sparkles") {
                         task = Task {
@@ -342,6 +370,20 @@ struct InterviewView: View {
                             catch { if !Task.isCancelled { self.error = error.localizedDescription } }
                         }
                     }.disabled(task != nil || ((job.jobDescription ?? "").isEmpty && description.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty))
+                }
+            }
+            if !model.connected {
+                Section("ChatGPT") {
+                    Button("Prepare with ChatGPT",systemImage:"bubble.left.and.bubble.right") {
+                        do {
+                            prompt = try model.interviewPrompt(job,description:interviewDescription)
+                            pastedPlan = ""
+                            chatError = nil
+                            showChatGPT = true
+                        } catch { self.error = error.localizedDescription }
+                    }.disabled(interviewDescription.trimmed.isEmpty)
+                    Text("Review the prompt, use your own ChatGPT account, then paste the result here.")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
             }
             if let results {
@@ -378,6 +420,33 @@ struct InterviewView: View {
             }
         }
         .navigationTitle("Interview Prep").navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented:$showChatGPT) {
+            NavigationStack {
+                Form {
+                    Section("Review the prompt") {
+                        TextEditor(text:$prompt).frame(minHeight:170)
+                        Button("Copy Prompt",systemImage:"doc.on.doc") {
+                            UIPasteboard.general.setItems([["public.utf8-plain-text":prompt]],
+                                options:[.localOnly:true,.expirationDate:Date().addingTimeInterval(900)])
+                        }
+                        ShareLink("Share Prompt",item:prompt)
+                        Link("Open ChatGPT",destination:URL(string:"https://chatgpt.com/")!)
+                    }
+                    Section("Import your plan") {
+                        TextField("Paste the ChatGPT response",text:$pastedPlan,axis:.vertical).lineLimit(4...12)
+                        if let chatError { Text(chatError).foregroundStyle(.red) }
+                        Button("Save ChatGPT Plan") {
+                            do {
+                                results = try model.importInterview(job,description:interviewDescription,text:pastedPlan)
+                                showChatGPT = false
+                            } catch { chatError = error.localizedDescription }
+                        }.disabled(pastedPlan.trimmed.isEmpty)
+                    }
+                }
+                .navigationTitle("Use ChatGPT").navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Close") { showChatGPT = false } } }
+            }
+        }
         .onDisappear { task?.cancel() }
     }
 }

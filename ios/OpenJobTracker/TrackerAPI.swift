@@ -72,29 +72,32 @@ enum TrackerError: LocalizedError {
     }
 }
 
-struct Job: Decodable, Identifiable {
+struct Job: Codable, Identifiable {
     let id: String
     let title: String
     let company: String
-    let status: String
-    let jobUrl: URL?
-    let jobDescription: String?
-    let location: String?
-    let country: String?
-    let region: String?
-    let workMode: String?
-    let discoverySource: String?
-    let advertisedSalary: String?
-    let fitSummary: String?
-    let reason: String?
-    let appliedAt: String?
-    let confirmation: String?
-    let review: Review?
+    var status = "discovered"
+    var jobUrl: URL?
+    var jobDescription: String?
+    var location: String?
+    var country: String?
+    var region: String?
+    var workMode: String?
+    var discoverySource: String?
+    var advertisedSalary: String?
+    var fitSummary: String?
+    var reason: String?
+    var appliedAt: String?
+    var confirmation: String?
+    var review: Review?
+    var applicationURL: URL?
+    var sourceID: String?
+    var queuedAt: Date?
 
     var place: String { location ?? country ?? "Location unspecified" }
 }
 
-struct Review: Decodable {
+struct Review: Codable {
     let requestId: String
     let method: String
     let mobileAccessible: Bool?
@@ -139,14 +142,14 @@ struct TrackerState: Decodable {
     }
 }
 
-struct InterviewPlan: Decodable {
+struct InterviewPlan: Codable {
     let description: String
     let questions: [Question]
     let gaps: [Gap]
     let plan: [Session]
-    struct Question: Decodable { let question: String; let sampleAnswer: String; let resumeEvidence: String }
-    struct Gap: Decodable { let requirement: String; let assessment: String; let practice: String }
-    struct Session: Decodable { let session: String; let duration: String; let tasks: [String]; let deliverable: String }
+    struct Question: Codable { let question: String; let sampleAnswer: String; let resumeEvidence: String }
+    struct Gap: Codable { let requirement: String; let assessment: String; let practice: String }
+    struct Session: Codable { let session: String; let duration: String; let tasks: [String]; let deliverable: String }
 }
 
 private final class NoRedirect: NSObject, URLSessionTaskDelegate {
