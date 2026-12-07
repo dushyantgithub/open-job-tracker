@@ -106,20 +106,27 @@ struct DraftAnswerContext {
     }
 }
 
-struct DraftShortcut {
+struct ChatGPTShortcut {
     static let name = "Job Tracker Autofill"
+    static let validity: TimeInterval = 600
+
+    enum Purpose: String {
+        case draftAutofill = "draft-autofill"
+        case selectionReply = "selection-reply"
+    }
+
+    let purpose: Purpose
     let sentAt: Date
     let nonce: UUID
-    let context: DraftAnswerContext
 
-    init(context: DraftAnswerContext) {
-        sentAt = Date()
+    init(purpose: Purpose, sentAt: Date = .now) {
+        self.purpose = purpose
+        self.sentAt = sentAt
         nonce = UUID()
-        self.context = context
     }
 
     var url: URL {
-        let callback = "openjobtracker://draft-autofill/"
+        let callback = "openjobtracker://\(purpose.rawValue)/"
         let valid = "?state=\(nonce.uuidString)"
         var target = URLComponents(string:"shortcuts://x-callback-url/run-shortcut")!
         target.queryItems = [
@@ -131,9 +138,10 @@ struct DraftShortcut {
         return target.url!
     }
 
-    func reply(from url: URL) -> (received: Bool, text: String?) {
-        guard url.scheme == "openjobtracker", url.host == "draft-autofill",
-              ["/complete","/cancel"].contains(url.path), Date().timeIntervalSince(sentAt) < 600,
+    func reply(from url: URL, now: Date = .now) -> (received: Bool, text: String?) {
+        guard url.scheme == "openjobtracker", url.host == purpose.rawValue,
+              url.user == nil, url.password == nil, url.port == nil, url.fragment == nil,
+              ["/complete","/cancel"].contains(url.path), (0..<Self.validity).contains(now.timeIntervalSince(sentAt)),
               let query = URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems,
               query.filter({ $0.name == "state" }).map(\.value) == [nonce.uuidString] else { return (false,nil) }
         let results = query.filter { $0.name == "result" }

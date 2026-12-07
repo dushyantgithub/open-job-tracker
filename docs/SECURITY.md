@@ -72,6 +72,11 @@ no network request. The iPhone passes the attachment to Mail when the user
 opens the composer, or writes it to the destination the user chooses in Files.
 Mail handles sending, and the draft action never records a job submission.
 
+AI Reply passes only the highlighted text and reply instructions to the
+user’s ChatGPT shortcut. The prompt uses the local expiring clipboard and
+the reply must match the current callback ID. The popup offers a copy
+button so the user can decide where to paste the reply.
+
 For the optional Mac workspace, keep the desktop tracker and phone bridge bound to loopback. Use trusted HTTPS
 over an owner-private network to reach the bridge. Configure the network to allow
 only your devices. The bridge checks a random pairing key from macOS Keychain,

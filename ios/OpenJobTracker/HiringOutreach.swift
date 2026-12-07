@@ -185,6 +185,7 @@ struct HiringOutreachView: View {
     @State private var export: Export?
     @State private var exporting = false
     @State private var error: String?
+    @State private var aiSelection: AIReplySelection?
 
     private struct Export {
         let document: Document
@@ -222,7 +223,9 @@ struct HiringOutreachView: View {
                 if let draft = Binding($draft), let resume = model.phone.resume {
                     Section("Draft") {
                         TextField("Subject",text:draft.subject).accessibilityIdentifier("hiringEmailSubject")
-                        TextEditor(text:draft.body).frame(minHeight:185).accessibilityIdentifier("hiringEmailBody")
+                        AIReplyText(text:draft.body.wrappedValue,identifier:"hiringEmailBody",
+                                    onEdit:{ draft.body.wrappedValue = $0 }) { aiSelection = $0 }
+                            .frame(height:185)
                     }
                     Section("Attachment") {
                         Label(resume.filename,systemImage:"paperclip").accessibilityIdentifier("hiringEmailAttachment")
@@ -263,6 +266,7 @@ struct HiringOutreachView: View {
             }
             .navigationTitle("Email Hiring Manager")
             .navigationBarTitleDisplayMode(.inline)
+            .aiReplySheet(selection:$aiSelection)
             .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Close") { dismiss() } } }
             .fileImporter(isPresented:$importing,allowedContentTypes:PhoneResume.allowedTypes) { result in
                 switch result {

@@ -221,6 +221,7 @@ struct JobDetail: View {
     @State private var showEmployer = false
     @State private var employerForm: EmployerForm?
     @State private var hiringContact: HiringManagerContact?
+    @State private var aiSelection: AIReplySelection?
 
     private var liveJob: Job? {
         guard let state = model.state else { return nil }
@@ -271,7 +272,7 @@ struct JobDetail: View {
             }
             if let receipt = job.confirmation {
                 Section("Employer confirmation") {
-                    Text(receipt).textSelection(.enabled)
+                    AIReplyText(text:receipt) { aiSelection = $0 }
                     if let appliedAt = job.appliedAt.flatMap(parseDate) { Text(appliedAt.formatted(date:.abbreviated,time:.shortened)).foregroundStyle(.secondary) }
                 }
             }
@@ -319,9 +320,13 @@ struct JobDetail: View {
             }
             if let summary = job.fitSummary { Section("Why it matches") { Text(summary) } }
             if let snippet = job.discoverySnippet, !snippet.isEmpty {
-                Section("Search result excerpt") { Text(snippet).textSelection(.enabled) }
+                Section("Search result excerpt") { AIReplyText(text:snippet) { aiSelection = $0 } }
             }
-            if let description = job.jobDescription { Section("Job description") { Text(description).textSelection(.enabled) } }
+            if let description = job.jobDescription {
+                Section("Job description") {
+                    AIReplyText(text:description,identifier:"replyableJobDescription") { aiSelection = $0 }
+                }
+            }
             Section("Posting") {
                 let arrangement = WorkArrangement.detect(job)
                 let visa = VisaSupport.detect(job)
@@ -352,6 +357,7 @@ struct JobDetail: View {
         .sheet(item:$hiringContact) { contact in
             HiringOutreachView(model:model,contact:contact,job:job)
         }
+        .aiReplySheet(selection:$aiSelection)
         .confirmationDialog("Discard this draft?",isPresented:$showDiscard,titleVisibility:.visible) {
             Button("Discard Draft",role:.destructive) {
                 Task { if await model.send(.init(action:"discard",id:job.id),path:"api/review") { dismiss() } }
@@ -425,6 +431,7 @@ struct InterviewView: View {
     @State private var prompt = ""
     @State private var pastedPlan = ""
     @State private var chatError: String?
+    @State private var aiSelection: AIReplySelection?
 
     private var interviewDescription: String {
         results?.description ?? job.jobDescription ?? description.trimmed
@@ -435,7 +442,7 @@ struct InterviewView: View {
             Section { JobRow(job:job) }
             Section("Job description") {
                 if let saved = results?.description ?? job.jobDescription, !saved.isEmpty {
-                    Text(saved).textSelection(.enabled)
+                    AIReplyText(text:saved) { aiSelection = $0 }
                 } else {
                     if let url = job.jobUrl, url.scheme == "https", url.user == nil, url.password == nil {
                         Link("View Original Posting",destination:url)
@@ -503,6 +510,7 @@ struct InterviewView: View {
             }
         }
         .navigationTitle("Interview Prep").navigationBarTitleDisplayMode(.inline)
+        .aiReplySheet(selection:$aiSelection)
         .sheet(isPresented:$showChatGPT) {
             NavigationStack {
                 Form {
