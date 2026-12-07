@@ -214,22 +214,28 @@ struct HiringOutreachView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section("Recipient from the posting") {
+            List {
+                NeuHeading("Recipient from the posting")
+                NeuCard(spacing:8) {
                     LabeledContent("To",value:contact.address).accessibilityIdentifier("hiringEmailRecipient")
-                    Text(contact.evidence).font(.footnote).foregroundStyle(.secondary)
+                    NeuNote(contact.evidence)
                 }
                 if let draft = Binding($draft), let resume = model.phone.resume {
-                    Section("Draft") {
+                    let incomplete = draft.wrappedValue.subject.trimmed.isEmpty || draft.wrappedValue.body.trimmed.isEmpty
+                    NeuHeading("Draft")
+                    NeuCard(spacing:12) {
                         TextField("Subject",text:draft.subject).accessibilityIdentifier("hiringEmailSubject")
-                        TextEditor(text:draft.body).frame(minHeight:185).accessibilityIdentifier("hiringEmailBody")
+                        TextEditor(text:draft.body).neuWell(minHeight:185).accessibilityIdentifier("hiringEmailBody")
                     }
-                    Section("Attachment") {
-                        Label(resume.filename,systemImage:"paperclip").accessibilityIdentifier("hiringEmailAttachment")
-                    }
-                    Section {
+                    NeuHeading("Attachment")
+                    Label(resume.filename,systemImage:"paperclip")
+                        .accessibilityIdentifier("hiringEmailAttachment")
+                        .frame(maxWidth:.infinity, alignment:.leading)
+                        .neuRow()
+                    NeuCard(spacing:12) {
                         if MFMailComposeViewController.canSendMail() {
                             Button("Open Mail Draft",systemImage:"envelope") { showMail = true }
+                                .buttonStyle(NeuButtonStyle(kind:.primary))
                         } else {
                             Button("Open Email App",systemImage:"envelope") {
                                 guard let url = draft.wrappedValue.mailto else { return }
@@ -237,6 +243,7 @@ struct HiringOutreachView: View {
                                     if !success { error = "Couldn’t open an email app. Save the email draft to Files instead." }
                                 }
                             }
+                            .buttonStyle(NeuButtonStyle(kind:.primary))
                             Button("Save Resume to Files",systemImage:"square.and.arrow.down") {
                                 let suffix = (resume.filename as NSString).pathExtension
                                 export = Export(document:Document(resume.bytes),
@@ -244,23 +251,27 @@ struct HiringOutreachView: View {
                                                 name:(resume.filename as NSString).deletingPathExtension)
                                 exporting = true
                             }
-                            Text("Opening another email app fills the recipient and message. Save the resume and attach it in that app.")
-                                .font(.footnote).foregroundStyle(.secondary)
+                            .buttonStyle(NeuButtonStyle())
+                            NeuNote("Opening another email app fills the recipient and message. Save the resume and attach it in that app.")
                         }
                         Button("Save Email Draft With Resume",systemImage:"doc.badge.arrow.up") {
                             export = Export(document:Document(draft.wrappedValue.emailFile(resume:resume)),
                                             type:UTType(filenameExtension:"eml") ?? .emailMessage,name:"Hiring Manager Draft")
                             exporting = true
                         }
-                    }.disabled(draft.wrappedValue.subject.trimmed.isEmpty || draft.wrappedValue.body.trimmed.isEmpty)
-                } else {
-                    Section("Attachment") {
-                        Button("Upload Resume",systemImage:"doc.badge.plus") { importing = true }
-                            .disabled(model.busy)
+                        .buttonStyle(NeuButtonStyle())
                     }
+                    .disabled(incomplete)
+                } else {
+                    NeuHeading("Attachment")
+                    Button("Upload Resume",systemImage:"doc.badge.plus") { importing = true }
+                        .buttonStyle(NeuButtonStyle(kind:.primary))
+                        .disabled(model.busy)
+                        .neuRow()
                 }
-                if let error { Text(error).foregroundStyle(.red) }
+                if let error { NeuError(error).neuRow() }
             }
+            .neuScreen()
             .navigationTitle("Email Hiring Manager")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Close") { dismiss() } } }

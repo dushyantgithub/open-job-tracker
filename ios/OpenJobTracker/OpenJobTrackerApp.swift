@@ -2,8 +2,32 @@ import SwiftUI
 
 @main
 struct OpenJobTrackerApp: App {
+    init() { Neu.installChrome() }
+
     var body: some Scene {
-        WindowGroup { TrackerView() }
+        WindowGroup { RootView() }
+    }
+}
+
+/// Applies the chosen theme and plays the launch animation over the app.
+struct RootView: View {
+    @AppStorage(AppTheme.storageKey) private var theme: AppTheme = .system
+    @State private var showSplash = true
+
+    var body: some View {
+        ZStack {
+            TrackerView()
+            if showSplash {
+                SplashView { withAnimation(.easeOut(duration:0.35)) { showSplash = false } }
+                    .transition(.opacity)
+                    .zIndex(1)
+                    // Touches and accessibility go to the app underneath, so the splash never blocks it.
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .preferredColorScheme(theme.colorScheme)
+        .onChange(of:theme, initial:true) { _, value in value.apply() }
     }
 }
 
@@ -332,7 +356,8 @@ struct TrackerView: View {
             NavigationStack { SettingsView(model:model) { tab = .found } }
                 .tabItem { Label("Settings",systemImage:"gearshape") }.tag(Tab.settings)
         }
-        .tint(.trackerAccent)
+        .tint(Neu.accent)
+        .fontDesign(.rounded)
         .task(id: PollingKey(connected:model.connected,active:scenePhase == .active)) {
             guard scenePhase == .active else { return }
             await model.refresh()
@@ -342,7 +367,7 @@ struct TrackerView: View {
                 if !model.busy { await model.refresh(showError:false) }
             }
         }
-        .alert("Job Tracker", isPresented:Binding(
+        .alert(AppBrand.name, isPresented:Binding(
             get:{ model.error != nil },set:{ if !$0 { model.error = nil } }
         )) {
             Button("OK",role:.cancel) { model.error = nil }
@@ -357,26 +382,27 @@ struct JobRow: View {
     var status: String? = nil
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(job.title).font(.headline)
-            Text(job.company).font(.subheadline)
-            let arrangement = WorkArrangement.detect(job)
-            Text(job.place + (arrangement == .unknown ? "" : " · " + arrangement.label))
-                .font(.footnote).foregroundStyle(.secondary)
-            if VisaSupport.detect(job).status == .confirmed {
-                Label("Sponsorship offered",systemImage:"checkmark.shield")
-                    .font(.caption).foregroundStyle(Color.trackerAccent)
+        HStack(alignment:.top, spacing:14) {
+            CompanyBadge(name:job.company)
+            VStack(alignment:.leading, spacing:4) {
+                Text(job.title).font(.headline).foregroundStyle(Neu.text)
+                Text(job.company).font(.subheadline.weight(.medium)).foregroundStyle(Neu.text)
+                let arrangement = WorkArrangement.detect(job)
+                Text(job.place + (arrangement == .unknown ? "" : " · " + arrangement.label))
+                    .font(.footnote).foregroundStyle(Neu.textSecondary)
+                if VisaSupport.detect(job).status == .confirmed {
+                    Label("Sponsorship offered",systemImage:"checkmark.seal.fill")
+                        .font(.caption.weight(.semibold)).foregroundStyle(Neu.Status.green)
+                }
+                if let status {
+                    StatusChip(status).padding(.top, 4)
+                }
             }
-            if let status {
-                Text(status).font(.caption.weight(.semibold))
-                    .foregroundStyle(Color.trackerAccent).padding(.horizontal, 9).padding(.vertical, 4)
-                    .background(Color.trackerAccent.opacity(0.12), in: Capsule())
-            }
+            .frame(maxWidth:.infinity, alignment:.leading)
         }
-        .padding(.vertical, 5)
     }
 }
 
 extension Color {
-    static let trackerAccent = Color(red: 11.0/255, green: 105.0/255, blue: 90.0/255)
+    static let trackerAccent = Neu.accent
 }

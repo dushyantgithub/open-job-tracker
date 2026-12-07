@@ -23,12 +23,13 @@ struct FoundView: View {
             options.includes(job)
         }
     }
+    private var filtersActive: Bool { !place.isEmpty || !source.isEmpty || options != SearchOptions() }
 
     var body: some View {
         let filtered = self.filtered
         List {
             if let state = model.state {
-                Section {
+                NeuCard {
                     HStack(spacing:12) {
                         TextField("Search jobs", text:$query)
                             .focused($searchFocused).submitLabel(.search)
@@ -37,62 +38,68 @@ struct FoundView: View {
                         Button("Filters", systemImage:"line.3.horizontal.decrease") {
                             searchFocused = false
                             showFilters = true
-                        }.buttonStyle(.borderless)
+                        }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(NeuButtonStyle(kind:filtersActive ? .primary : .secondary, compact:true))
+                        .accessibilityValue(filtersActive ? "On" : "")
                     }
                 }
-                Section {
+                NeuCard(spacing:14) {
+                    HStack(spacing:16) {
+                        DraftDial(value:state.remaining)
+                        VStack(alignment:.leading, spacing:3) {
+                            Text("Drafts left").font(.headline)
+                            Text("\(filtered.count) of \(jobs.count) jobs shown")
+                                .font(.subheadline).foregroundStyle(Neu.textSecondary)
+                        }
+                        Spacer(minLength:0)
+                    }
+                    .accessibilityElement(children:.combine)
+                    if state.active != nil || state.run.status == "blocked" || (!model.connected && !state.run.message.isEmpty) {
+                        NeuNote(state.run.message)
+                    }
                     if state.profile.resumeName == nil || state.profile.roles.isEmpty {
                         Button("Add Resume or Edit Profile",systemImage:"person.crop.circle") { openSettings() }
-                    }
-                    if state.active != nil || state.run.status == "blocked" || (!model.connected && !state.run.message.isEmpty) {
-                        Text(state.run.message).font(.footnote).foregroundStyle(.secondary)
+                            .buttonStyle(NeuButtonStyle())
                     }
                     Button("Find Jobs", systemImage: "magnifyingglass") {
                         Task { await model.send(.init(action:"discover")) }
                     }
+                    .buttonStyle(NeuButtonStyle(kind:.primary))
                     .disabled(state.active != nil || state.profile.resumeName == nil || state.profile.roles.isEmpty || model.busy)
-                    if !model.connected {
-                        NavigationLink("Browse Job Sources") { SourceDirectoryView(model:model) }
-                    }
                     Button("Apply All (\(filtered.count))", systemImage: "tray.and.arrow.down") {
                         allIDs = filtered.map(\.id)
                         confirmAll = true
                     }
+                    .buttonStyle(NeuButtonStyle())
                     .disabled(filtered.isEmpty || state.active != nil || filtered.count > state.remaining || model.busy)
-                    Text("\(filtered.count) of \(jobs.count) jobs shown · Draft limit \(state.remaining)")
-                        .font(.footnote).foregroundStyle(.secondary)
                     if filtered.count > state.remaining, state.remaining > 0 {
-                        Text("Narrow your filters to prepare all visible jobs.").font(.footnote).foregroundStyle(.secondary)
+                        NeuNote("Narrow your filters to prepare all visible jobs.")
                     }
+                }
+                if !model.connected {
+                    NavigationLink("Browse Job Sources") { SourceDirectoryView(model:model) }
+                        .neuRow()
                 }
                 if jobs.isEmpty {
-                    ContentUnavailableView("No found jobs", systemImage:"briefcase", description: Text("Use Find Jobs to search with your saved profile."))
+                    NeuEmptyState(title:"No found jobs", systemImage:"briefcase", message:"Use Find Jobs to search with your saved profile.")
+                        .neuRow()
                 } else if filtered.isEmpty {
-                    ContentUnavailableView.search
+                    NeuEmptyState(title:"No matching jobs", systemImage:"magnifyingglass", message:"Change your search or clear your filters.")
+                        .neuRow()
                 }
+                if !filtered.isEmpty { NeuHeading("Jobs") }
                 ForEach(filtered) { job in
-                    HStack {
+                    HStack(spacing:12) {
                         NavigationLink { JobDetail(model:model, initial:job, mode:.found) } label: { JobRow(job:job) }
                         Button("Apply") { Task { await model.send(.init(action:"mobile_prepare", jobIds:[job.id])) } }
-                            .buttonStyle(.bordered).disabled(state.active != nil || state.remaining == 0 || model.busy)
+                            .buttonStyle(NeuButtonStyle(kind:.secondary, compact:true))
+                            .disabled(state.active != nil || state.remaining == 0 || model.busy)
                     }
+                    .neuRow()
                 }
             } else {
-                ProgressView("Connecting to tracker…")
-            }
-        }
-        .navigationTitle("Found Jobs")
-        .refreshable { await model.refresh() }
-        .sheet(isPresented:$showFilters) {
-            NavigationStack {
-                Form {
-                    filterPicker("Location", selection:$place, values:jobs.map(\.place))
-                    filterPicker("Source", selection:$source, values:jobs.compactMap(\.discoverySource))
-                    SearchOptionsSection(options:$options)
-                    Button("Clear Filters") { place = ""; source = ""; options = SearchOptions(); query = "" }
-                }
-                .navigationTitle("Filters")
-                .toolbar { ToolbarItem(placement:.confirmationAction) { Button("Done") { showFilters = false } } }
+                LoadingRow()
             }
         }
         .confirmationDialog("Prepare \(allIDs.count) filtered applications?", isPresented:$confirmAll, titleVisibility:.visible) {
@@ -101,6 +108,25 @@ struct FoundView: View {
                 Task { await model.send(.init(action:"mobile_prepare", jobIds:ids)) }
             }
         } message: { Text("Only the jobs visible when you tapped Apply All will be queued. You submit each application yourself.") }
+        .neuScreen()
+        .navigationTitle("Found Jobs")
+        .refreshable { await model.refresh() }
+        .sheet(isPresented:$showFilters) {
+            NavigationStack {
+                List {
+                    NeuHeading("Results")
+                    filterPicker("Location", selection:$place, values:jobs.map(\.place)).neuRow(.top, vertical:8)
+                    filterPicker("Source", selection:$source, values:jobs.compactMap(\.discoverySource)).neuRow(.bottom, vertical:8)
+                    SearchOptionsSection(options:$options)
+                    Button("Clear Filters") { place = ""; source = ""; options = SearchOptions(); query = "" }
+                        .buttonStyle(NeuButtonStyle(kind:.destructive))
+                        .neuRow()
+                }
+                .neuScreen()
+                .navigationTitle("Filters")
+                .toolbar { ToolbarItem(placement:.confirmationAction) { Button("Done") { showFilters = false } } }
+            }
+        }
     }
 
     private func filterPicker(_ title: String, selection: Binding<String>, values: [String]) -> some View {
@@ -110,6 +136,16 @@ struct FoundView: View {
                 Text($0).tag($0)
             }
         }
+    }
+}
+
+/// Shown while the tracker state is loading.
+struct LoadingRow: View {
+    var body: some View {
+        ProgressView("Connecting to tracker…")
+            .frame(maxWidth:.infinity)
+            .padding(.vertical, 16)
+            .neuRow()
     }
 }
 
@@ -141,17 +177,20 @@ struct JobList: View {
             if let state = model.state {
                 let jobs = kind == .pending ? state.pending : state.submitted
                 if kind == .pending {
+                    let showMessage = state.active != nil || state.run.status == "blocked" || state.run.status == "paused"
                     NavigationLink {
                         DiscardedDraftList(model:model)
                     } label: {
                         LabeledContent("Discarded Drafts",value:String(state.discarded?.count ?? 0))
                     }
-                }
-                if kind == .pending, state.active != nil || state.run.status == "blocked" || state.run.status == "paused" {
-                    Text(state.run.message).font(.footnote).foregroundStyle(.secondary)
+                    .neuRow(showMessage ? .top : .single)
+                    if showMessage {
+                        NeuNote(state.run.message).neuRow(.bottom)
+                    }
                 }
                 if jobs.isEmpty {
-                    ContentUnavailableView("No jobs here yet", systemImage:kind == .prepare ? "book" : "tray", description:Text(kind.empty))
+                    NeuEmptyState(title:"No jobs here yet", systemImage:kind == .prepare ? "book" : "tray", message:kind.empty)
+                        .neuRow()
                 }
                 ForEach(jobs) { job in
                     NavigationLink {
@@ -160,11 +199,16 @@ struct JobList: View {
                     } label: {
                         JobRow(job:job, status:kind == .pending ? reviewStatus(job, state:state, phoneOnly:!model.connected) : nil)
                     }
+                    .neuRow()
                 }
             } else {
-                ProgressView("Connecting to tracker…")
+                LoadingRow()
             }
         }
+        .confirmationDialog("Pause this run?", isPresented:$confirmPause, titleVisibility:.visible) {
+            Button("Pause Run", role:.destructive) { Task { await model.send(.init(action:"pause"),path:"api/pause") } }
+        }
+        .neuScreen()
         .navigationTitle(kind.title)
         .refreshable { await model.refresh() }
         .toolbar {
@@ -172,9 +216,6 @@ struct JobList: View {
                ["discover","mobile_prepare"].contains(active.purpose), model.state?.run.status != "awaiting_review" {
                 Button("Pause", systemImage:"pause.circle") { confirmPause = true }.disabled(model.busy)
             }
-        }
-        .confirmationDialog("Pause this run?", isPresented:$confirmPause, titleVisibility:.visible) {
-            Button("Pause Run", role:.destructive) { Task { await model.send(.init(action:"pause"),path:"api/pause") } }
         }
     }
 }
@@ -197,14 +238,17 @@ struct DiscardedDraftList: View {
         List {
             let drafts = model.state?.discarded ?? []
             if drafts.isEmpty {
-                ContentUnavailableView("No discarded drafts",systemImage:"archivebox")
+                NeuEmptyState(title:"No discarded drafts", systemImage:"archivebox", message:"Drafts you discard stay here so you can reapply.")
+                    .neuRow()
             }
             ForEach(drafts) { job in
                 NavigationLink { JobDetail(model:model,initial:job,mode:.discarded) } label: {
                     JobRow(job:job,status:"Discarded")
                 }
+                .neuRow()
             }
         }
+        .neuScreen()
         .navigationTitle("Discarded Drafts")
         .refreshable { await model.refresh() }
     }
@@ -241,64 +285,73 @@ struct JobDetail: View {
         let contacts = HiringManagerContact.listed(in:description.localizedCaseInsensitiveContains("mailto:") ?
                                                    plainPosting(description) : description)
         List {
-            Section { JobRow(job:job,status: mode == .discarded ? "Discarded" : nil) }
+            JobRow(job:job,status: mode == .discarded ? "Discarded" : nil).neuRow()
             if canQueue, let state = model.state {
-                Section {
+                NeuCard {
                     Button(mode == .discarded ? "Reapply" : "Apply", systemImage:"tray.and.arrow.down") {
                         Task { if await model.send(.init(action:"mobile_prepare",jobIds:[job.id])) { dismiss() } }
                     }
+                    .buttonStyle(NeuButtonStyle(kind:.primary))
                     .disabled(state.active != nil || state.remaining == 0 || model.busy || !job.postingIsOpen)
                     if mode == .discarded {
-                        Text("Start a new draft in Pending Review. You submit it yourself.")
-                            .font(.footnote).foregroundStyle(.secondary)
+                        NeuNote("Start a new draft in Pending Review. You submit it yourself.")
                     }
                 }
             }
             if !contacts.isEmpty {
-                Section("Hiring contact") {
-                    ForEach(contacts) { contact in
-                        Button {
-                            hiringContact = contact
-                        } label: {
-                            VStack(alignment:.leading,spacing:4) {
-                                Label("Email Hiring Manager",systemImage:"envelope")
-                                Text(contact.address).font(.caption).foregroundStyle(.secondary)
-                            }
+                NeuHeading("Hiring contact")
+                ForEach(Array(contacts.enumerated()), id:\.element.id) { index, contact in
+                    Button {
+                        hiringContact = contact
+                    } label: {
+                        VStack(alignment:.leading,spacing:4) {
+                            Label("Email Hiring Manager",systemImage:"envelope")
+                            Text(contact.address).font(.caption).foregroundStyle(Neu.textSecondary)
                         }
-                        .accessibilityIdentifier("emailHiringManager")
                     }
+                    .buttonStyle(NeuButtonStyle(kind:.plain))
+                    .accessibilityIdentifier("emailHiringManager")
+                    .neuRow(.of(index, in:contacts.count), vertical:8)
                 }
             }
             if let receipt = job.confirmation {
-                Section("Employer confirmation") {
+                NeuHeading("Employer confirmation")
+                NeuCard(spacing:6) {
                     Text(receipt).textSelection(.enabled)
-                    if let appliedAt = job.appliedAt.flatMap(parseDate) { Text(appliedAt.formatted(date:.abbreviated,time:.shortened)).foregroundStyle(.secondary) }
+                    if let appliedAt = job.appliedAt.flatMap(parseDate) {
+                        Text(appliedAt.formatted(date:.abbreviated,time:.shortened)).font(.footnote).foregroundStyle(Neu.textSecondary)
+                    }
                 }
             }
             if mode == .pending, let state = model.state, state.pending.contains(where: {$0.id == job.id}) {
-                Section("Application") {
-                    Text(reviewStatus(job,state:state,phoneOnly:!model.connected)).font(.headline)
+                NeuHeading("Application")
+                NeuCard(spacing:14) {
+                    StatusChip(reviewStatus(job,state:state,phoneOnly:!model.connected))
                     if !model.connected {
                         if job.browserApplication == true, let url = job.applicationURL ?? job.jobUrl {
                             Link(destination:url) { Label("Open Application in Browser",systemImage:"arrow.up.right.square") }
-                            Text("Sign in on the portal if required, then review and submit your application there.")
-                                .font(.footnote).foregroundStyle(.secondary)
+                                .buttonStyle(NeuButtonStyle(kind:.primary))
+                            NeuNote("Sign in on the portal if required, then review and submit your application there.")
                         } else {
                             Button("Open Employer Form",systemImage:"arrow.up.right.square") {
                                 employerForm = model.employerForm(job)
                                 showEmployer = true
                             }
-                            Text("Use Autofill Draft on the employer form, review the answers, then submit yourself.")
-                                .font(.footnote).foregroundStyle(.secondary)
+                            .buttonStyle(NeuButtonStyle(kind:.primary))
+                            NeuNote("Use Autofill Draft on the employer form, review the answers, then submit yourself.")
                         }
-                        Button("Record Employer Confirmation") { showReceipt = true }.disabled(model.busy)
-                        Button("Discard Draft",role:.destructive) { showDiscard = true }.disabled(model.busy)
+                        Button("Record Employer Confirmation") { showReceipt = true }
+                            .buttonStyle(NeuButtonStyle()).disabled(model.busy)
+                        Button("Discard Draft",role:.destructive) { showDiscard = true }
+                            .buttonStyle(NeuButtonStyle(kind:.destructive)).disabled(model.busy)
                     }
-                    if let reason = job.reason { Text(reason).foregroundStyle(.secondary) }
+                    if let reason = job.reason { Text(reason).foregroundStyle(Neu.textSecondary) }
                     if job.status == "blocked" {
                         Button("Retry Preparation") {
                             Task { await model.send(.init(action:"mobile_prepare",jobIds:[job.id])) }
-                        }.disabled(state.active != nil || state.remaining == 0 || model.busy)
+                        }
+                        .buttonStyle(NeuButtonStyle(kind:.primary))
+                        .disabled(state.active != nil || state.remaining == 0 || model.busy)
                     }
                     if let review = job.review, state.reviewing(job) {
                         Text(review.summary)
@@ -306,39 +359,64 @@ struct JobDetail: View {
                         LabeledContent("Uploaded files", value:review.uploadedFiles.joined(separator:", "))
                         if let url = review.editableURL, !review.expired {
                             Link(destination:url) { Label("Open Filled Application",systemImage:"arrow.up.right.square") }
-                            Text("Review and edit the actual fields in your browser. Submit on the employer’s page, then record its receipt here.")
-                                .font(.footnote).foregroundStyle(.secondary)
+                                .buttonStyle(NeuButtonStyle(kind:.primary))
+                            NeuNote("Review and edit the actual fields in your browser. Submit on the employer’s page, then record its receipt here.")
                         } else {
-                            Text(review.expired ? "Reopen the original employer session to check whether the draft or a receipt is still available." :
-                                "Open the original prepared application from the desktop tracker.").font(.footnote).foregroundStyle(.secondary)
+                            NeuNote(review.expired ? "Reopen the original employer session to check whether the draft or a receipt is still available." :
+                                "Open the original prepared application from the desktop tracker.")
                         }
-                        Button("Record Employer Confirmation") { showReceipt = true }.disabled(model.busy)
-                        Button("Discard Draft", role:.destructive) { showDiscard = true }.disabled(model.busy)
+                        Button("Record Employer Confirmation") { showReceipt = true }
+                            .buttonStyle(NeuButtonStyle()).disabled(model.busy)
+                        Button("Discard Draft", role:.destructive) { showDiscard = true }
+                            .buttonStyle(NeuButtonStyle(kind:.destructive)).disabled(model.busy)
                     }
                 }
             }
-            if let summary = job.fitSummary { Section("Why it matches") { Text(summary) } }
-            if let snippet = job.discoverySnippet, !snippet.isEmpty {
-                Section("Search result excerpt") { Text(snippet).textSelection(.enabled) }
+            if let summary = job.fitSummary {
+                NeuHeading("Why it matches")
+                NeuCard { Text(summary) }
             }
-            if let description = job.jobDescription { Section("Job description") { Text(description).textSelection(.enabled) } }
-            Section("Posting") {
+            if let snippet = job.discoverySnippet, !snippet.isEmpty {
+                NeuHeading("Search result excerpt")
+                NeuCard { Text(snippet).textSelection(.enabled) }
+            }
+            if let description = job.jobDescription {
+                NeuHeading("Job description")
+                NeuCard { Text(description).textSelection(.enabled) }
+            }
+            NeuHeading("Posting")
+            NeuCard(spacing:10) {
                 let arrangement = WorkArrangement.detect(job)
                 let visa = VisaSupport.detect(job)
                 LabeledContent("Work arrangement",value:arrangement.label)
+                NeuDivider()
                 LabeledContent("Visa sponsorship",value:visa.status.label)
-                if let evidence = visa.evidence { Text(evidence).font(.footnote).foregroundStyle(.secondary) }
-                if let salary = job.advertisedSalary { LabeledContent("Compensation",value:salary) }
-                if let source = job.discoverySource { LabeledContent("Source",value:source) }
+                if let evidence = visa.evidence { NeuNote(evidence) }
+                if let salary = job.advertisedSalary {
+                    NeuDivider()
+                    LabeledContent("Compensation",value:salary)
+                }
+                if let source = job.discoverySource {
+                    NeuDivider()
+                    LabeledContent("Source",value:source)
+                }
                 if let url = job.jobUrl, url.scheme == "https", url.user == nil, url.password == nil {
+                    NeuDivider()
                     Link(destination:url) {
                         let source = job.discoverySource.flatMap(PortalSearch.Source.init(rawValue:))
                         let name = job.browserApplication == true && source != .google ? source?.rawValue : nil
                         Label(name.map { "View on \($0)" } ?? "View Job Posting",systemImage:"arrow.up.right.square")
                     }
+                    .buttonStyle(NeuButtonStyle(kind:.plain))
                 }
             }
         }
+        .confirmationDialog("Discard this draft?",isPresented:$showDiscard,titleVisibility:.visible) {
+            Button("Discard Draft",role:.destructive) {
+                Task { if await model.send(.init(action:"discard",id:job.id),path:"api/review") { dismiss() } }
+            }
+        } message: { Text("If you already submitted, record the employer confirmation instead.") }
+        .neuScreen()
         .navigationTitle("Job Details").navigationBarTitleDisplayMode(.inline)
         .task(id:initial.id) { await model.loadPostingDetails(initial) }
         .sheet(isPresented:$showReceipt) {
@@ -352,11 +430,6 @@ struct JobDetail: View {
         .sheet(item:$hiringContact) { contact in
             HiringOutreachView(model:model,contact:contact,job:job)
         }
-        .confirmationDialog("Discard this draft?",isPresented:$showDiscard,titleVisibility:.visible) {
-            Button("Discard Draft",role:.destructive) {
-                Task { if await model.send(.init(action:"discard",id:job.id),path:"api/review") { dismiss() } }
-            }
-        } message: { Text("If you already submitted, record the employer confirmation instead.") }
         .refreshable { await model.refresh() }
     }
 }
@@ -371,12 +444,10 @@ struct ReceiptView: View {
     @FocusState private var evidenceFocused: Bool
 
     var body: some View {
-        Form {
-            Section {
-                Text(job.title).font(.headline)
-                Text(job.company)
-            }
-            Section {
+        List {
+            JobRow(job:job).neuRow()
+            NeuHeading("Employer receipt")
+            NeuCard(spacing:14) {
                 TextField("Confirmation text or receipt reference",text:$evidence,axis:.vertical)
                     .lineLimit(3...8).focused($evidenceFocused).accessibilityIdentifier("receiptEvidence")
                 DatePicker("Submitted at",selection:$time,in:...Date())
@@ -384,32 +455,42 @@ struct ReceiptView: View {
                     attested.toggle()
                     evidenceFocused = false
                 } label: {
-                    Label("I submitted it and saw this confirmation", systemImage:attested ? "checkmark.square.fill" : "square")
-                        .frame(maxWidth:.infinity,alignment:.leading)
-                        .contentShape(Rectangle())
+                    HStack(spacing:12) {
+                        ZStack {
+                            if attested {
+                                RoundedRectangle(cornerRadius:8, style:.continuous).fill(Neu.accent)
+                                Image(systemName:"checkmark").font(.subheadline.weight(.bold)).foregroundStyle(Neu.onAccent)
+                            } else {
+                                NeuInset(shape:RoundedRectangle(cornerRadius:8, style:.continuous), depth:0.7)
+                            }
+                        }
+                        .frame(width:26, height:26)
+                        Text("I submitted it and saw this confirmation").foregroundStyle(Neu.text)
+                    }
+                    .frame(maxWidth:.infinity, minHeight:44, alignment:.leading)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityValue(attested ? "Confirmed" : "Unconfirmed")
                 .accessibilityIdentifier("receiptAttestation")
-            } header: {
-                Text("Employer receipt")
-            } footer: {
-                Text("Use the employer’s success page or confirmation email. A completed form alone doesn’t count.")
             }
-            Section {
-                Button("Save Confirmed Submission") {
-                    let action = TrackerAPI.Action(action:"record_submission",id:job.id,
-                        confirmation:evidence,appliedAt:time.ISO8601Format(Date.ISO8601FormatStyle(includingFractionalSeconds:true)),confirmedByUser:attested)
-                    Task { if await model.send(action,path:"api/review") { dismiss() } }
-                }.disabled(!attested || evidence.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || model.busy)
+            NeuFootnote("Use the employer’s success page or confirmation email. A completed form alone doesn’t count.")
+            Button("Save Confirmed Submission") {
+                let action = TrackerAPI.Action(action:"record_submission",id:job.id,
+                    confirmation:evidence,appliedAt:time.ISO8601Format(Date.ISO8601FormatStyle(includingFractionalSeconds:true)),confirmedByUser:attested)
+                Task { if await model.send(action,path:"api/review") { dismiss() } }
             }
+            .buttonStyle(NeuButtonStyle(kind:.primary))
+            .disabled(!attested || evidence.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || model.busy)
+            .neuRow()
         }
-        .navigationTitle("Record Confirmation").navigationBarTitleDisplayMode(.inline)
         .alert("Couldn’t Save Confirmation", isPresented: Binding(
             get: { model.error != nil }, set: { if !$0 { model.error = nil } }
         )) {
             Button("OK", role: .cancel) { model.error = nil }
         } message: { Text(model.error ?? "") }
+        .neuScreen()
+        .navigationTitle("Record Confirmation").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() }.disabled(model.busy) } }
     }
 }
@@ -432,17 +513,19 @@ struct InterviewView: View {
 
     var body: some View {
         List {
-            Section { JobRow(job:job) }
-            Section("Job description") {
+            JobRow(job:job).neuRow()
+            NeuHeading("Job description")
+            NeuCard(spacing:14) {
                 if let saved = results?.description ?? job.jobDescription, !saved.isEmpty {
                     Text(saved).textSelection(.enabled)
                 } else {
                     if let url = job.jobUrl, url.scheme == "https", url.user == nil, url.password == nil {
-                        Link("View Original Posting",destination:url)
+                        Link(destination:url) { Label("View Original Posting", systemImage:"arrow.up.right.square") }
+                            .buttonStyle(NeuButtonStyle(kind:.plain))
                     }
                     TextField("Paste the job description",text:$description,axis:.vertical).lineLimit(4...10)
                 }
-                if let error { Text(error).foregroundStyle(.red) }
+                if let error { NeuError(error) }
                 if task != nil { ProgressView(model.connected ? "Generating with Codex…" : "Building your practice plan…") }
                 if results == nil {
                     Button("Generate Interview Plan",systemImage:"sparkles") {
@@ -452,11 +535,14 @@ struct InterviewView: View {
                             do { results = try await model.interview(job,description:description.trimmingCharacters(in:.whitespacesAndNewlines)) }
                             catch { if !Task.isCancelled { self.error = error.localizedDescription } }
                         }
-                    }.disabled(task != nil || ((job.jobDescription ?? "").isEmpty && description.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty))
+                    }
+                    .buttonStyle(NeuButtonStyle(kind:.primary))
+                    .disabled(task != nil || ((job.jobDescription ?? "").isEmpty && description.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty))
                 }
             }
             if !model.connected {
-                Section("ChatGPT") {
+                NeuHeading("ChatGPT")
+                NeuCard {
                     Button("Prepare with ChatGPT",systemImage:"bubble.left.and.bubble.right") {
                         do {
                             prompt = try model.interviewPrompt(job,description:interviewDescription)
@@ -464,68 +550,85 @@ struct InterviewView: View {
                             chatError = nil
                             showChatGPT = true
                         } catch { self.error = error.localizedDescription }
-                    }.disabled(interviewDescription.trimmed.isEmpty)
-                    Text("Review the prompt, use your own ChatGPT account, then paste the result here.")
-                        .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(NeuButtonStyle())
+                    .disabled(interviewDescription.trimmed.isEmpty)
+                    NeuNote("Review the prompt, use your own ChatGPT account, then paste the result here.")
                 }
             }
             if let results {
-                Section("Likely questions and sample answers") {
-                    ForEach(Array(results.questions.enumerated()),id:\.offset) { _, item in
-                        VStack(alignment:.leading,spacing:8) {
-                            Text(item.question).font(.headline)
-                            Text(item.sampleAnswer)
-                            if !item.resumeEvidence.isEmpty {
-                                Text("Resume evidence: “\(item.resumeEvidence)”").font(.footnote).foregroundStyle(.secondary)
-                            }
-                        }.padding(.vertical,4)
+                NeuHeading("Likely questions and sample answers")
+                ForEach(Array(results.questions.enumerated()),id:\.offset) { index, item in
+                    VStack(alignment:.leading,spacing:8) {
+                        Text(item.question).font(.headline)
+                        Text(item.sampleAnswer)
+                        if !item.resumeEvidence.isEmpty {
+                            NeuNote("Resume evidence: “\(item.resumeEvidence)”")
+                        }
                     }
+                    .frame(maxWidth:.infinity, alignment:.leading)
+                    .neuRow(.of(index, in:results.questions.count))
                 }
-                Section("Skills gaps") {
-                    if results.gaps.isEmpty { Text("No gaps identified from the supplied material.") }
-                    ForEach(Array(results.gaps.enumerated()),id:\.offset) { _, item in
-                        VStack(alignment:.leading,spacing:8) {
-                            Text(item.requirement).font(.headline)
-                            Text(item.assessment)
-                            Text(item.practice).foregroundStyle(.secondary)
-                        }.padding(.vertical,4)
-                    }
+                NeuHeading("Skills gaps")
+                if results.gaps.isEmpty {
+                    Text("No gaps identified from the supplied material.")
+                        .frame(maxWidth:.infinity, alignment:.leading)
+                        .neuRow()
                 }
-                Section("Preparation plan") {
-                    ForEach(Array(results.plan.enumerated()),id:\.offset) { _, item in
-                        VStack(alignment:.leading,spacing:8) {
-                            Text(item.session + " · " + item.duration).font(.headline)
-                            ForEach(Array(item.tasks.enumerated()),id:\.offset) { _, step in Text("• " + step) }
-                            Label(item.deliverable,systemImage:"checkmark.seal").foregroundStyle(Color.trackerAccent)
-                        }.padding(.vertical,4)
+                ForEach(Array(results.gaps.enumerated()),id:\.offset) { index, item in
+                    VStack(alignment:.leading,spacing:8) {
+                        Text(item.requirement).font(.headline)
+                        Text(item.assessment)
+                        Text(item.practice).foregroundStyle(Neu.textSecondary)
                     }
+                    .frame(maxWidth:.infinity, alignment:.leading)
+                    .neuRow(.of(index, in:results.gaps.count))
+                }
+                NeuHeading("Preparation plan")
+                ForEach(Array(results.plan.enumerated()),id:\.offset) { index, item in
+                    VStack(alignment:.leading,spacing:8) {
+                        Text(item.session + " · " + item.duration).font(.headline)
+                        ForEach(Array(item.tasks.enumerated()),id:\.offset) { _, step in Text("• " + step) }
+                        Label(item.deliverable,systemImage:"checkmark.seal.fill").foregroundStyle(Neu.Status.green)
+                    }
+                    .frame(maxWidth:.infinity, alignment:.leading)
+                    .neuRow(.of(index, in:results.plan.count))
                 }
             }
         }
+        .neuScreen()
         .navigationTitle("Interview Prep").navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented:$showChatGPT) {
             NavigationStack {
-                Form {
-                    Section("Review the prompt") {
-                        TextEditor(text:$prompt).frame(minHeight:170)
+                List {
+                    NeuHeading("Review the prompt")
+                    NeuCard(spacing:14) {
+                        TextEditor(text:$prompt).neuWell(minHeight:170)
                         Button("Copy Prompt",systemImage:"doc.on.doc") {
                             UIPasteboard.general.setItems([["public.utf8-plain-text":prompt]],
                                 options:[.localOnly:true,.expirationDate:Date().addingTimeInterval(900)])
                         }
-                        ShareLink("Share Prompt",item:prompt)
-                        Link("Open ChatGPT",destination:URL(string:"https://chatgpt.com/")!)
+                        .buttonStyle(NeuButtonStyle())
+                        ShareLink(item:prompt) { Label("Share Prompt", systemImage:"square.and.arrow.up") }
+                            .buttonStyle(NeuButtonStyle(kind:.plain))
+                        Link(destination:URL(string:"https://chatgpt.com/")!) { Label("Open ChatGPT", systemImage:"arrow.up.right.square") }
+                            .buttonStyle(NeuButtonStyle(kind:.plain))
                     }
-                    Section("Import your plan") {
+                    NeuHeading("Import your plan")
+                    NeuCard(spacing:14) {
                         TextField("Paste the ChatGPT response",text:$pastedPlan,axis:.vertical).lineLimit(4...12)
-                        if let chatError { Text(chatError).foregroundStyle(.red) }
+                        if let chatError { NeuError(chatError) }
                         Button("Save ChatGPT Plan") {
                             do {
                                 results = try model.importInterview(job,description:interviewDescription,text:pastedPlan)
                                 showChatGPT = false
                             } catch { chatError = error.localizedDescription }
-                        }.disabled(pastedPlan.trimmed.isEmpty)
+                        }
+                        .buttonStyle(NeuButtonStyle(kind:.primary))
+                        .disabled(pastedPlan.trimmed.isEmpty)
                     }
                 }
+                .neuScreen()
                 .navigationTitle("Use ChatGPT").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Close") { showChatGPT = false } } }
             }
