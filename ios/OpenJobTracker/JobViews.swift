@@ -265,6 +265,7 @@ struct JobDetail: View {
     @State private var showEmployer = false
     @State private var employerForm: EmployerForm?
     @State private var hiringContact: HiringManagerContact?
+    @State private var aiSelection: AIReplySelection?
 
     private var liveJob: Job? {
         guard let state = model.state else { return nil }
@@ -317,7 +318,7 @@ struct JobDetail: View {
             if let receipt = job.confirmation {
                 NeuHeading("Employer confirmation")
                 NeuCard(spacing:6) {
-                    Text(receipt).textSelection(.enabled)
+                    AIReplyText(text:receipt) { aiSelection = $0 }
                     if let appliedAt = job.appliedAt.flatMap(parseDate) {
                         Text(appliedAt.formatted(date:.abbreviated,time:.shortened)).font(.footnote).foregroundStyle(Neu.textSecondary)
                     }
@@ -378,11 +379,11 @@ struct JobDetail: View {
             }
             if let snippet = job.discoverySnippet, !snippet.isEmpty {
                 NeuHeading("Search result excerpt")
-                NeuCard { Text(snippet).textSelection(.enabled) }
+                NeuCard { AIReplyText(text:snippet) { aiSelection = $0 } }
             }
             if let description = job.jobDescription {
                 NeuHeading("Job description")
-                NeuCard { Text(description).textSelection(.enabled) }
+                NeuCard { AIReplyText(text:description,identifier:"replyableJobDescription") { aiSelection = $0 } }
             }
             NeuHeading("Posting")
             NeuCard(spacing:10) {
@@ -430,6 +431,7 @@ struct JobDetail: View {
         .sheet(item:$hiringContact) { contact in
             HiringOutreachView(model:model,contact:contact,job:job)
         }
+        .aiReplySheet(selection:$aiSelection)
         .refreshable { await model.refresh() }
     }
 }
@@ -506,6 +508,7 @@ struct InterviewView: View {
     @State private var prompt = ""
     @State private var pastedPlan = ""
     @State private var chatError: String?
+    @State private var aiSelection: AIReplySelection?
 
     private var interviewDescription: String {
         results?.description ?? job.jobDescription ?? description.trimmed
@@ -517,7 +520,7 @@ struct InterviewView: View {
             NeuHeading("Job description")
             NeuCard(spacing:14) {
                 if let saved = results?.description ?? job.jobDescription, !saved.isEmpty {
-                    Text(saved).textSelection(.enabled)
+                    AIReplyText(text:saved) { aiSelection = $0 }
                 } else {
                     if let url = job.jobUrl, url.scheme == "https", url.user == nil, url.password == nil {
                         Link(destination:url) { Label("View Original Posting", systemImage:"arrow.up.right.square") }
@@ -598,6 +601,7 @@ struct InterviewView: View {
         }
         .neuScreen()
         .navigationTitle("Interview Prep").navigationBarTitleDisplayMode(.inline)
+        .aiReplySheet(selection:$aiSelection)
         .sheet(isPresented:$showChatGPT) {
             NavigationStack {
                 List {

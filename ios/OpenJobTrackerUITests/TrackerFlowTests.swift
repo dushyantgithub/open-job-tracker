@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 
 final class TrackerFlowTests: XCTestCase {
     func testCountryAndCityFiltersCanBeToggledAndCleared() {
@@ -90,6 +91,27 @@ final class TrackerFlowTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Email Hiring Manager"].waitForExistence(timeout:6))
         XCTAssertTrue(app.descendants(matching:.any)["hiringEmailRecipient"].firstMatch.exists)
         app.navigationBars["Email Hiring Manager"].buttons["Close"].tap()
+        let jobDescription = app.descendants(matching:.any)["replyableJobDescription"].firstMatch
+        if !jobDescription.isHittable { app.swipeUp() }
+        XCTAssertTrue(jobDescription.waitForExistence(timeout:6))
+        jobDescription.coordinate(withNormalizedOffset:CGVector(dx:0.12,dy:0.12)).press(forDuration:1.1)
+        let action = app.menuItems["AI Reply"].firstMatch
+        if !action.waitForExistence(timeout:2), app.buttons["Forward"].firstMatch.isHittable {
+            app.buttons["Forward"].firstMatch.tap()
+        }
+        XCTAssertTrue(action.waitForExistence(timeout:5))
+        action.tap()
+        let pastedReply = "Synthetic answer for the selected passage."
+        UIPasteboard.general.string = pastedReply
+        let paste = app.buttons["pasteAIReply"]
+        XCTAssertTrue(paste.waitForExistence(timeout:5))
+        paste.tap()
+        XCTAssertTrue(app.staticTexts["aiReplyAnswer"].waitForExistence(timeout:5))
+        XCTAssertEqual(app.staticTexts["aiReplyAnswer"].label,pastedReply)
+        app.buttons["copyAIReply"].tap()
+        XCTAssertEqual(app.buttons["copyAIReply"].label,"Reply copied")
+        app.buttons["Close AI Reply"].tap()
+        if !app.buttons["Record Employer Confirmation"].isHittable { app.swipeDown() }
         XCTAssertTrue(app.staticTexts["Open Filled Application"].exists || app.links["Open Filled Application"].exists)
         app.buttons["Record Employer Confirmation"].tap()
         let save = app.buttons["Save Confirmed Submission"]

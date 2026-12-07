@@ -32,6 +32,25 @@ final class EmployerForm: NSObject, ObservableObject, WKNavigationDelegate {
         webView.load(URLRequest(url:url))
     }
 
+    func selectionForReply() async -> AIReplySelection? {
+        guard supportedPage, let url = webView.url, samePosting(url) else { return nil }
+        let selected = try? await webView.callAsyncJavaScript("""
+        const field = document.activeElement;
+        if (field instanceof HTMLInputElement &&
+            (field.type === 'password' || /password|one-time-code|cc-/i.test(field.autocomplete))) return '';
+        if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) {
+            const start = field.selectionStart;
+            const end = field.selectionEnd;
+            if (Number.isInteger(start) && Number.isInteger(end) && end > start) {
+                return field.value.slice(start, end);
+            }
+        }
+        return window.getSelection()?.toString() ?? '';
+        """,arguments:[:],in:nil,contentWorld:world) as? String
+        guard webView.url == url, supportedPage, let selected else { return nil }
+        return AIReplySelection(selected)
+    }
+
     private func samePosting(_ current: URL?) -> Bool {
         guard let current, current.scheme == "https", current.user == nil, current.password == nil,
               let original = job.applicationURL ?? job.jobUrl,
@@ -256,14 +275,17 @@ struct EmployerReviewView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @AppStorage("AutomaticChatGPTDraftShortcut") private var automaticShortcut = false
+    @AppStorage("ChatGPTShortcutValidated") private var shortcutValidated = false
     @State private var showAssistant = false
     @State private var pendingContext: DraftAnswerContext?
-    @State private var shortcut: DraftShortcut?
+    @State private var shortcut: ChatGPTShortcut?
     @State private var prompt = ""
     @State private var paste = ""
     @State private var answerError: String?
     @State private var appliedChatGPT = false
     @State private var showShortcutHelp = false
+    @State private var aiSelection: AIReplySelection?
+    @State private var showSelectionHelp = false
 
     private var questionsForOwner: [DraftQuestion] {
         form.questions.filter { $0.required == true && ($0.manual || appliedChatGPT) }
@@ -281,8 +303,7 @@ struct EmployerReviewView: View {
                     if !questionsForOwner.isEmpty {
                         DisclosureGroup("Questions for you (\(questionsForOwner.count))") {
                             ForEach(questionsForOwner) { question in
-                                Text(question.label).frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,3)
-                            }
+                                AIReplyText(text:question.label) { aiSelection = $0 }.padding(.vertical,3)
                         }
                         .font(.footnote.weight(.medium)).foregroundStyle(Neu.text).tint(Neu.accent)
                     }
@@ -308,14 +329,23 @@ struct EmployerReviewView: View {
                 .padding(.horizontal, Neu.cardMargin)
                 .padding(.vertical, hasControls ? 14 : 0)
                 .background(Neu.base)
-                EmployerWebView(webView:form.webView)
+                EmployerWebView(webView:form.webView,onReply:replyToSelection)
             }
             .navigationTitle("Employer Application")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement:.cancellationAction) { Button("Done") { dismiss() } }
-                ToolbarItem(placement:.primaryAction) { Button("Reload",systemImage:"arrow.clockwise") { form.reload() } }
+                ToolbarItemGroup(placement:.primaryAction) {
+                    if form.supportedPage { Button("AI Reply",systemImage:"sparkles",action:replyToSelection) }
+                    Button("Reload",systemImage:"arrow.clockwise") { form.reload() }
+                }
             }
+        }
+        .aiReplySheet(selection:$aiSelection)
+        .alert("Select text first",isPresented:$showSelectionHelp) {
+            Button("OK",role:.cancel) {}
+        } message: {
+            Text("Highlight a question or passage on the employer form, then tap AI Reply.")
         }
         .sheet(isPresented:$showAssistant) {
             NavigationStack {
@@ -359,11 +389,19 @@ struct EmployerReviewView: View {
             guard returned.received else { return }
             self.shortcut = nil
             if let text = returned.text {
+                shortcutValidated = !text.trimmed.isEmpty
                 accept(text)
             } else {
                 answerError = "The shortcut didn’t return answers. Set it up or use Copy Prompt."
                 showAssistant = true
             }
+        }
+    }
+
+    private func replyToSelection() {
+        Task {
+            if let selection = await form.selectionForReply() { aiSelection = selection }
+            else { showSelectionHelp = true }
         }
     }
 
@@ -383,13 +421,12 @@ struct EmployerReviewView: View {
     }
 
     private func copyPrompt() {
-        UIPasteboard.general.setItems([["public.utf8-plain-text":prompt]],
-            options:[.localOnly:true,.expirationDate:Date().addingTimeInterval(600)])
+        copyChatGPTText(prompt)
     }
 
     private func runShortcut() {
-        guard let pendingContext else { return }
-        let task = DraftShortcut(context:pendingContext)
+        guard pendingContext != nil else { return }
+        let task = ChatGPTShortcut(purpose:.draftAutofill)
         shortcut = task
         copyPrompt()
         openURL(task.url) { accepted in
@@ -415,8 +452,32 @@ struct EmployerReviewView: View {
     }
 }
 
-private struct EmployerWebView: UIViewRepresentable {
+private struct EmployerWebView: UIViewControllerRepresentable {
     let webView: WKWebView
-    func makeUIView(context: Context) -> WKWebView { webView }
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
+    let onReply: () -> Void
+
+    func makeUIViewController(context: Context) -> Controller { Controller(webView:webView,onReply:onReply) }
+    func updateUIViewController(_ controller: Controller, context: Context) { controller.onReply = onReply }
+
+    final class Controller: UIViewController {
+        let webView: WKWebView
+        var onReply: () -> Void
+
+        init(webView: WKWebView, onReply: @escaping () -> Void) {
+            self.webView = webView
+            self.onReply = onReply
+            super.init(nibName:nil,bundle:nil)
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func loadView() { view = webView }
+
+        override func buildMenu(with builder: UIMenuBuilder) {
+            super.buildMenu(with:builder)
+            guard builder.system == .context else { return }
+            let action = UIAction(title:"AI Reply",image:UIImage(systemName:"sparkles")) { [weak self] _ in self?.onReply() }
+            builder.insertSibling(UIMenu(options:.displayInline,children:[action]),afterMenu:.standardEdit)
+        }
+    }
 }

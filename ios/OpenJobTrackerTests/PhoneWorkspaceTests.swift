@@ -339,12 +339,34 @@ final class PhoneWorkspaceTests: XCTestCase {
         """
         XCTAssertEqual(try context.parse(answer).map { $0.question.id },["a"])
         XCTAssertEqual(DraftAnswerContext.exactFacts("Choose a skill: Python",questions:context.questions).first?.value,"Python")
-        let shortcut = DraftShortcut(context:context)
+        let shortcut = ChatGPTShortcut(purpose:.draftAutofill)
         XCTAssertFalse(shortcut.url.absoluteString.contains("PostgreSQL"))
         XCTAssertFalse(shortcut.reply(from:URL(string:"openjobtracker://draft-autofill/complete?state=wrong&result=wrong")!).received)
         var returned = URLComponents(string:"openjobtracker://draft-autofill/complete")!
         returned.queryItems = [.init(name:"state",value:shortcut.nonce.uuidString),.init(name:"result",value:answer)]
         XCTAssertEqual(shortcut.reply(from:returned.url!).text,answer)
+    }
+
+    func testAIReplyKeepsSelectedTextOutOfURLsAndChecksCallbackPurposeAndAge() throws {
+        XCTAssertNil(AIReplySelection(" \n\t "))
+        let selection = try XCTUnwrap(AIReplySelection("  Can you explain Swift actors?  "))
+        XCTAssertEqual(selection.text,"Can you explain Swift actors?")
+        XCTAssertTrue(selection.prompt.hasSuffix(selection.text))
+        let sent = Date(timeIntervalSince1970:1_700_000_000)
+        let request = ChatGPTShortcut(purpose:.selectionReply,sentAt:sent)
+        XCTAssertFalse(request.url.absoluteString.contains("Swift"))
+        let input = URLComponents(url:request.url,resolvingAgainstBaseURL:false)?.queryItems
+        XCTAssertEqual(input?.first(where: { $0.name == "input" })?.value,"clipboard")
+        var completion = URLComponents(string:"openjobtracker://selection-reply/complete")!
+        completion.queryItems = [.init(name:"state",value:request.nonce.uuidString),.init(name:"result",value:"A + B & Swift")]
+        let url = try XCTUnwrap(completion.url)
+        XCTAssertEqual(request.reply(from:url,now:sent).text,"A + B & Swift")
+        XCTAssertFalse(request.reply(from:url,now:sent.addingTimeInterval(600)).received)
+        completion.host = "draft-autofill"
+        XCTAssertFalse(request.reply(from:completion.url!,now:sent).received)
+        completion.host = "selection-reply"
+        completion.queryItems?.append(.init(name:"state",value:request.nonce.uuidString))
+        XCTAssertFalse(request.reply(from:completion.url!,now:sent).received)
     }
 
     @MainActor

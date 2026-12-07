@@ -185,6 +185,7 @@ struct HiringOutreachView: View {
     @State private var export: Export?
     @State private var exporting = false
     @State private var error: String?
+    @State private var aiSelection: AIReplySelection?
 
     private struct Export {
         let document: Document
@@ -225,7 +226,10 @@ struct HiringOutreachView: View {
                     NeuHeading("Draft")
                     NeuCard(spacing:12) {
                         TextField("Subject",text:draft.subject).accessibilityIdentifier("hiringEmailSubject")
-                        TextEditor(text:draft.body).neuWell(minHeight:185).accessibilityIdentifier("hiringEmailBody")
+                        AIReplyText(text:draft.body.wrappedValue,identifier:"hiringEmailBody",
+                                    onEdit:{ draft.body.wrappedValue = $0 }) { aiSelection = $0 }
+                            .frame(height:185)
+                            .neuWell()
                     }
                     NeuHeading("Attachment")
                     Label(resume.filename,systemImage:"paperclip")
@@ -274,6 +278,7 @@ struct HiringOutreachView: View {
             .neuScreen()
             .navigationTitle("Email Hiring Manager")
             .navigationBarTitleDisplayMode(.inline)
+            .aiReplySheet(selection:$aiSelection)
             .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Close") { dismiss() } } }
             .fileImporter(isPresented:$importing,allowedContentTypes:PhoneResume.allowedTypes) { result in
                 switch result {

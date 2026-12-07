@@ -8,24 +8,25 @@ import UIKit
 
 enum Neu {
     // MARK: Colour
-    static let baseUI = UIColor(light:0xE6EAF0, dark:0x1F232A)
-    static let textUI = UIColor(light:0x1C2430, dark:0xE8ECF2)
-    static let textSecondaryUI = UIColor(light:0x525D6E, dark:0xA3ADBB)
-    static let tabRestingUI = UIColor(light:0x69748A, dark:0x8D97A6)
-    static let accentUI = UIColor(light:0x0D6E66, dark:0x3CCFB8)
+    static let baseUI = UIColor(light:0xE4EAF2, dark:0x151B25)
+    static let textUI = UIColor(light:0x172133, dark:0xE6ECF5)
+    static let textSecondaryUI = UIColor(light:0x4E5B70, dark:0x9AA8BC)
+    static let tabRestingUI = UIColor(light:0x66748A, dark:0x8592A6)
+    static let accentUI = UIColor(light:0x1F5BD8, dark:0x6EA8FF)
 
     static let base = Color(uiColor:baseUI)
     static let text = Color(uiColor:textUI)
     static let textSecondary = Color(uiColor:textSecondaryUI)
     static let accent = Color(uiColor:accentUI)
-    static let accentHigh = Color(uiColor:UIColor(light:0x128077, dark:0x6EE7D3))
-    static let onAccent = Color(uiColor:UIColor(light:0xFFFFFF, dark:0x05302B))
-    static let shadowDark = Color(uiColor:UIColor(light:0xA3B1C6, dark:0x0B0D11, lightAlpha:0.65, darkAlpha:0.85))
-    static let shadowLight = Color(uiColor:UIColor(light:0xFFFFFF, dark:0x313844, lightAlpha:0.95, darkAlpha:0.7))
-    static let hairline = Color(uiColor:UIColor(light:0x1C2430, dark:0xFFFFFF, lightAlpha:0.08, darkAlpha:0.07))
+    static let accentHigh = Color(uiColor:UIColor(light:0x2F6FE8, dark:0xA5C8FF))
+    static let onAccent = Color(uiColor:UIColor(light:0xFFFFFF, dark:0x0A1D3D))
+    static let shadowDark = Color(uiColor:UIColor(light:0x9EAEC6, dark:0x06090E, lightAlpha:0.7, darkAlpha:0.9))
+    static let shadowLight = Color(uiColor:UIColor(light:0xFFFFFF, dark:0x2A3444, lightAlpha:0.95, darkAlpha:0.75))
+    static let hairline = Color(uiColor:UIColor(light:0x172133, dark:0xFFFFFF, lightAlpha:0.08, darkAlpha:0.07))
 
     enum Status {
-        static let blue = Color(uiColor:UIColor(light:0x1D56C2, dark:0x8CB0FF))
+        // Teal keeps "Pending Submit" distinct from the blue accent.
+        static let teal = Color(uiColor:UIColor(light:0x0B6E73, dark:0x4FD6D9))
         static let red = Color(uiColor:UIColor(light:0xB3261E, dark:0xFF8F84))
         static let amber = Color(uiColor:UIColor(light:0x8A5300, dark:0xF2BC5C))
         static let green = Color(uiColor:UIColor(light:0x146C43, dark:0x63D69E))
@@ -33,7 +34,7 @@ enum Neu {
 
     static func statusColor(_ status: String) -> Color {
         switch status {
-        case "Pending Submit": Status.blue
+        case "Pending Submit": Status.teal
         case "Discarded", "Draft expired", "Couldn’t prepare draft": Status.red
         case "Submitted": Status.green
         default: Status.amber
@@ -80,7 +81,7 @@ enum Neu {
         let tab = UITabBarAppearance()
         tab.configureWithOpaqueBackground()
         tab.backgroundColor = baseUI
-        tab.shadowColor = UIColor(light:0xA3B1C6, dark:0x000000, lightAlpha:0.35, darkAlpha:0.5)
+        tab.shadowColor = UIColor(light:0x9EAEC6, dark:0x000000, lightAlpha:0.35, darkAlpha:0.5)
         tab.stackedLayoutAppearance = item
         tab.inlineLayoutAppearance = item
         tab.compactInlineLayoutAppearance = item
@@ -90,7 +91,7 @@ enum Neu {
 
         let segments = UISegmentedControl.appearance()
         segments.selectedSegmentTintColor = accentUI
-        segments.setTitleTextAttributes([.foregroundColor: UIColor(light:0xFFFFFF, dark:0x05302B),
+        segments.setTitleTextAttributes([.foregroundColor: UIColor(light:0xFFFFFF, dark:0x0A1D3D),
                                          .font: rounded(.subheadline, weight:.semibold)], for:.selected)
         segments.setTitleTextAttributes([.foregroundColor: textSecondaryUI,
                                          .font: rounded(.subheadline, weight:.medium)], for:.normal)

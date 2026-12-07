@@ -150,6 +150,13 @@ user-owned Shortcut and applies its returned text to the active employer form.
 If the ChatGPT action is unavailable, copy the prompt to the ChatGPT app and
 paste the reply into Job Tracker. No account token or API key is shared.
 
+Highlight text in a job description, interview prep, or outreach draft and
+choose **AI Reply** in the selection menu. On an in-app employer form, the
+toolbar’s **AI Reply** button can also use the current selection. The reply
+opens in a small sheet. Tap its copy icon to paste the answer where you need it.
+AI Reply reuses **Job Tracker Autofill** and the account signed into the
+ChatGPT app. The sheet also supports copying the prompt and pasting the reply.
+
 Open `ios/OpenJobTracker.xcodeproj` to build and install on iOS 17+.
 For a physical iPhone, select your Apple development team in Xcode’s
 Signing & Capabilities. Installation may use the Mac; normal use does not.
