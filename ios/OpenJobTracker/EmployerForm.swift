@@ -304,6 +304,7 @@ struct EmployerReviewView: View {
                         DisclosureGroup("Questions for you (\(questionsForOwner.count))") {
                             ForEach(questionsForOwner) { question in
                                 AIReplyText(text:question.label) { aiSelection = $0 }.padding(.vertical,3)
+                            }
                         }
                         .font(.footnote.weight(.medium)).foregroundStyle(Neu.text).tint(Neu.accent)
                     }
